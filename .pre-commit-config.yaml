@@ -1,4 +1,4 @@
-# house hooks --no-decisions
+# house hooks --no-decisions --bans .
 # Written by `house hooks` (eidetic, crates/house); `house hooks --check` fails when this file drifts from it.
 # `house` is on the PATH: cargo install --git https://github.com/merely-made/eidetic house
 fail_fast: true
@@ -21,6 +21,12 @@ repos:
         language: system
         files: '(^|/)(Cargo\.toml|rust-toolchain\.toml|[^/]+\.rs)$'
         pass_filenames: false
+      - id: convergence
+        name: convergence
+        entry: house convergence
+        language: system
+        pass_filenames: false
+        always_run: true
       # No Cargo.lock is tracked; what cargo resolved rides on each commit as a
       # git note under refs/notes/resolved (`house resolved show <commit>`).
       - id: record-resolved
