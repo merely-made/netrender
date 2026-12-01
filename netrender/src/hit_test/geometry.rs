@@ -132,7 +132,7 @@ pub(super) fn hittable_kind(op: &SceneOp) -> Option<HitOpKind> {
         // registry, which `hit_test(scene, point)` cannot see. Placed
         // fragments are not hittable yet; the E4 note's done conditions
         // carry the resolution work.
-        SceneOp::Fragment(_) => None,
+        SceneOp::Fragment(_) | SceneOp::BoxShadow(_) => None,
     }
 }
 
@@ -164,7 +164,7 @@ pub(super) fn op_contains_point(op: &SceneOp, p: [f32; 2], scene: &Scene) -> boo
         // Layer ops (and E4 fragments, unhittable for now) are
         // filtered out by `hittable_kind` before reaching this fn;
         // defensive return.
-        SceneOp::PushLayer(_) | SceneOp::PopLayer | SceneOp::Fragment(_) => return false,
+        SceneOp::PushLayer(_) | SceneOp::PopLayer | SceneOp::Fragment(_) | SceneOp::BoxShadow(_) => return false,
     };
 
     aabb_contains(world_box, p) && clip_allows(clip_rect, p)

@@ -101,6 +101,18 @@ pub(super) fn hash_tile_deps_reference(scene: &Scene, tile_rect: [f32; 4]) -> u6
                     hash_stroke(&mut hasher, stroke);
                 }
             }
+            SceneOp::BoxShadow(shadow) => {
+                if let Some(bounds) = shadow.clip.local_aabb() {
+                    let aabb = world_aabb(bounds, shadow.transform_id, scene);
+                    if aabb_intersects(aabb, tile_rect) {
+                        hash_aabb(&mut hasher, aabb);
+                        hash_box_shadow(&mut hasher, shadow);
+                        for value in scene.transforms[shadow.transform_id as usize].m {
+                            hasher.write_u32(value.to_bits());
+                        }
+                    }
+                }
+            }
             SceneOp::Shape(shape) => {
                 if let Some(aabb) = world_aabb_shape(shape, scene) {
                     if aabb_intersects(aabb, tile_rect) {
@@ -249,9 +261,21 @@ pub(super) fn hash_pattern(h: &mut DefaultHasher, p: &ScenePattern) {
     h.write_u8(p.nearest as u8);
 }
 
-pub(super) fn hash_shape(h: &mut DefaultHasher, s: &SceneShape) {
-    h.write_usize(s.path.ops.len());
-    for op in &s.path.ops {
+pub(super) fn hash_box_shadow(h: &mut DefaultHasher, shadow: &crate::scene::SceneBoxShadow) {
+    hash_path(h, &shadow.clip);
+    hash_aabb(h, shadow.blur_rect);
+    for value in shadow.color {
+        h.write_u32(value.to_bits());
+    }
+    h.write_u32(shadow.radius.to_bits());
+    h.write_u32(shadow.std_dev.to_bits());
+    h.write_u8(u8::from(shadow.invert));
+    h.write_u32(shadow.transform_id);
+}
+
+fn hash_path(h: &mut DefaultHasher, path: &crate::scene::ScenePath) {
+    h.write_usize(path.ops.len());
+    for op in &path.ops {
         match *op {
             PathOp::MoveTo(x, y) => {
                 h.write_u8(0);
@@ -282,6 +306,10 @@ pub(super) fn hash_shape(h: &mut DefaultHasher, s: &SceneShape) {
             PathOp::Close => h.write_u8(4),
         }
     }
+}
+
+pub(super) fn hash_shape(h: &mut DefaultHasher, s: &SceneShape) {
+    hash_path(h, &s.path);
     if let Some(c) = s.fill_color {
         h.write_u8(1);
         for v in c {

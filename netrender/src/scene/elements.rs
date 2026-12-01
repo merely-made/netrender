@@ -486,9 +486,24 @@ pub enum SceneOp {
     /// paint here in painter order, under the placement transform.
     /// The renderer caches the fragment's lowered form across frames,
     /// so re-placing an unchanged fragment costs an append, not a
-    /// re-lower. Appended last so the `serde` wire encoding of the
-    /// prior variants is unchanged.
+    /// re-lower. The wire tags of the original variants precede it.
     Fragment(ScenePlacedFragment),
+    /// Classic's analytic Gaussian coverage, clipped by a local path.
+    BoxShadow(SceneBoxShadow),
+}
+
+#[derive(Debug, Clone)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+pub struct SceneBoxShadow {
+    pub clip: ScenePath,
+    pub blur_rect: [f32; 4],
+    /// Premultiplied RGBA.
+    pub color: [f32; 4],
+    pub radius: f32,
+    pub std_dev: f32,
+    /// Paint the inverse coverage for an inset shadow.
+    pub invert: bool,
+    pub transform_id: u32,
 }
 
 /// Roadmap E4 — one placement of a retained fragment. The content

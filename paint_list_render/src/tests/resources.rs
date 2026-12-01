@@ -251,3 +251,47 @@ fn shared_image_payload_rasters_distinct_opaque_and_translucent_pixels() {
         "CPU output is premultiplied RGBA8"
     );
 }
+
+#[test]
+fn translation_preserves_image_blob_until_pixels_change() {
+    use paint_list_api::{IdNamespace, ImageResource};
+    use std::sync::Arc;
+
+    let mut images = vec![ImageResource {
+        key: ImageKey::new(IdNamespace(3), 6),
+        width: 2,
+        height: 1,
+        data: Arc::new([255, 0, 0, 255].repeat(2)),
+    }];
+    let translate = |images: &[ImageResource]| {
+        translate_paint_cmd_stream(DeviceIntSize::new(32, 32), &[], &[], images)
+            .unwrap()
+            .scene
+    };
+    let first = translate(&images);
+    let id = first.image_sources.values().next().unwrap().data.id();
+    drop(first); // Keep only the producer's bytes between translations.
+    let steady = translate(&images);
+    let same = steady.image_sources.values().next().unwrap();
+    assert_eq!(same.data.id(), id);
+
+    let reshaped = ImageResource {
+        width: 1,
+        height: 2,
+        ..images[0].clone()
+    };
+    let reshaped_scene = translate(&[reshaped]);
+    assert_ne!(reshaped_scene.image_sources.values().next().unwrap().data.id(), id);
+    drop(reshaped_scene);
+
+    let old_bytes = Arc::downgrade(&images[0].data);
+    images[0].data = Arc::new([0, 0, 255, 255].repeat(2));
+    let next = translate(&images);
+    assert_eq!(steady.image_sources.keys().next(), next.image_sources.keys().next());
+    let changed = next.image_sources.values().next().unwrap();
+    assert_ne!(changed.data.id(), id);
+    assert_eq!(changed.data.as_ref(), &[0, 0, 255, 255, 0, 0, 255, 255]);
+    drop(steady);
+    assert!(old_bytes.upgrade().is_none(), "translation pins discarded pixels");
+    assert!(translate(&[]).image_sources.is_empty());
+}

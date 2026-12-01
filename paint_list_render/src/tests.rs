@@ -360,3 +360,59 @@ fn draw_rect_emits_scene_rect() {
 mod resources;
 
 mod layers;
+
+#[test]
+fn scene_only_translation_carries_inset_and_outset_blur() {
+    use paint_list_api::{BoxShadowClipMode, LayoutVector2D, ShadowItem};
+
+    for clip_mode in [BoxShadowClipMode::Inset, BoxShadowClipMode::Outset] {
+        let bounds = box2d(8.0, 8.0, 16.0, 16.0);
+        let list = list_with(
+            DeviceIntSize::new(32, 32),
+            vec![PaintCmd::DrawShadow(ShadowItem {
+                placement: placement_at(bounds),
+                box_bounds: bounds,
+                offset: LayoutVector2D::new(2.0, 2.0),
+                color: ColorF::BLACK,
+                blur_radius: 4.0,
+                spread_radius: 0.0,
+                border_radius: Default::default(),
+                clip_mode,
+            })],
+        );
+        let scene = translate_paint_list(&list).unwrap();
+        assert!(!scene.ops.is_empty());
+        assert_eq!(scene.iter_images().count(), 0, "{clip_mode:?} requires a host mask");
+    }
+}
+
+#[test]
+fn live_border_fallback_preserves_inactive_sides_and_rejects_invalid_geometry() {
+    let mut border = test_border(BorderStyle::Inset);
+    let BorderDetails::Normal(sides) = &mut border.details else {
+        unreachable!();
+    };
+    sides.top.style = BorderStyle::Hidden;
+    sides.right.style = BorderStyle::None;
+    sides.bottom.style = BorderStyle::Dashed;
+    sides.left.style = BorderStyle::None;
+    let list = |border| {
+        list_with(DeviceIntSize::new(32, 24), vec![PaintCmd::DrawBorder(border)])
+    };
+
+    let out = translate_live_paint_list(&list(border.clone())).unwrap();
+    assert!(matches!(out.scene.ops.as_slice(), [SceneOp::Shape(_)]));
+    let hit = |point| netrender::hit_test::hit_test_topmost(&out.scene, point).is_some();
+    assert!(hit([12.0, 19.0]));
+    assert!(!hit([12.0, 3.0]), "hidden top");
+    assert!(!hit([3.0, 12.0]), "absent left");
+    assert!(!hit([25.0, 12.0]), "absent right");
+    assert!(translate_paint_list(&list(border.clone())).is_err());
+
+    border.widths.bottom = f32::NAN;
+    let error = translate_live_paint_list(&list(border)).unwrap_err();
+    assert_eq!(error.reason, "non-finite border width");
+
+    let unbalanced = list_with(DeviceIntSize::new(32, 24), vec![PaintCmd::PopClip]);
+    assert_eq!(translate_live_paint_list(&unbalanced).unwrap_err().reason, "unbalanced clip");
+}

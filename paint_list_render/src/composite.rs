@@ -206,28 +206,42 @@ pub(crate) fn register_fonts(
 /// flat `u64`; paint-list's is `(IdNamespace, u32)`, so we fold the
 /// namespace + index into the `u64` directly.
 ///
-/// The scene key MUST be derived from the consumer's `ImageResource.key`,
-/// not a per-render index: the rasterizer caches `scene_key → bytes` for
-/// its whole lifetime and `debug_assert`s that a re-encountered key
-/// carries identical bytes. A per-render `i + 1` made every render's
-/// first image collide on scene key `1` with different bytes, poisoning
-/// the rasterizer lock across a multi-render session (e.g. the WPT
-/// reftest runner). Producers mint `ImageResource.key` unique per image,
-/// so folding it in gives a stable, collision-free scene key.
+/// The producer key identifies the image slot. The blob identifies the
+/// current pixels in that slot, independently of paint-list key remapping.
 pub(crate) fn register_images(
     scene: &mut Scene,
     images: &[ImageResource],
 ) -> HashMap<ImageKey, NrImageKey> {
-    let mut map = HashMap::new();
+    type ImageIdentity = (usize, u32, u32);
+    static BLOBS: std::sync::Mutex<Option<HashMap<ImageIdentity, peniko::WeakBlob<u8>>>> =
+        std::sync::Mutex::new(None);
+
+    if images.is_empty() {
+        return HashMap::new();
+    }
+    let mut blobs = BLOBS.lock().expect("image blob cache poisoned");
+    let blobs = blobs.get_or_insert_with(HashMap::new);
+    // The weak blob refers to the original Arc allocation. Its backing
+    // pixels can drop, but the address cannot be reused while the weak
+    // entry exists. Expired entries are reclaimed on the next translation.
+    blobs.retain(|_, blob| blob.upgrade().is_some());
+    let mut map = HashMap::with_capacity(images.len());
     for ir in images {
         // Fold (namespace, index) into the flat u64. `| 1 << 63` keeps
         // it clear of the reserved low keys (0, demo constants) and of a
         // pure-zero namespace+index.
         let nr_key = ((ir.key.0 .0 as u64) << 32) | (ir.key.1 as u64) | (1 << 63);
-        scene.set_image_source(
-            nr_key,
-            ImageData::from_blob(ir.width, ir.height, peniko::Blob::new(ir.data.clone())),
-        );
+        // Atlas entries also depend on how the bytes are shaped.
+        let identity = (Arc::as_ptr(&ir.data) as usize, ir.width, ir.height);
+        let blob = blobs
+            .get(&identity)
+            .and_then(peniko::WeakBlob::upgrade)
+            .unwrap_or_else(|| {
+                let blob = peniko::Blob::new(ir.data.clone());
+                blobs.insert(identity, blob.downgrade());
+                blob
+            });
+        scene.set_image_source(nr_key, ImageData::from_blob(ir.width, ir.height, blob));
         map.insert(ir.key, nr_key);
     }
     map

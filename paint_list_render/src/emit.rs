@@ -675,14 +675,16 @@ fn emit_joined_solid_border(
 pub(crate) enum NormalBorderMode {
     JoinedSolid,
     UniformPattern,
+    SolidFallback,
 }
 
 /// The renderer's supported normal-border geometry. Both ordinary translation
 /// and portable capture admission use this decision, so a style cannot pass
 /// validation and then quietly become a different painted style.
-pub(crate) fn admit_normal_border(
+pub(crate) fn normal_border_mode(
     border: &ple::BorderItem,
     sides: &ple::NormalBorder,
+    allow_fallback: bool,
 ) -> Result<NormalBorderMode, &'static str> {
     use ple::BorderStyle as BS;
     let widths = &border.widths;
@@ -763,7 +765,11 @@ pub(crate) fn admit_normal_border(
     {
         return Ok(NormalBorderMode::UniformPattern);
     }
-    Err("border style or geometry is not lowered")
+    if allow_fallback {
+        Ok(NormalBorderMode::SolidFallback)
+    } else {
+        Err("border style or geometry is not lowered")
+    }
 }
 
 pub(crate) fn emit_border_first_cut(
@@ -773,9 +779,24 @@ pub(crate) fn emit_border_first_cut(
     mode: NormalBorderMode,
     tid: u32,
 ) {
-    if mode == NormalBorderMode::JoinedSolid {
-        emit_joined_solid_border(scene, border, sides, tid);
-        return;
+    match mode {
+        NormalBorderMode::JoinedSolid => {
+            emit_joined_solid_border(scene, border, sides, tid);
+            return;
+        }
+        NormalBorderMode::SolidFallback => {
+            use ple::BorderStyle::{Hidden, None, Solid};
+            log::debug!("using a solid fallback for unsupported normal border geometry");
+            let mut sides = *sides;
+            for side in [&mut sides.top, &mut sides.right, &mut sides.bottom, &mut sides.left] {
+                if !matches!(side.style, None | Hidden) {
+                    side.style = Solid;
+                }
+            }
+            emit_joined_solid_border(scene, border, &sides, tid);
+            return;
+        }
+        NormalBorderMode::UniformPattern => {}
     }
     let rect = &border.placement.bounds;
     let w = border.widths.top;
@@ -873,4 +894,73 @@ pub(crate) fn emit_conic_gradient(scene: &mut Scene, item: &ple::ConicGradientIt
         clip_rect: NO_CLIP,
         clip_corner_radii: [0.0; 4],
     });
+}
+
+pub(crate) fn emit_analytic_shadow(scene: &mut Scene, shadow: &ple::ShadowItem, transform_id: u32) {
+    use netrender::scene::SceneBoxShadow;
+
+    let (x0, y0, x1, y1) = rect_corners(&shadow.box_bounds);
+    let bounds = [x0, y0, x1, y1];
+    let invert = shadow.clip_mode == ple::BoxShadowClipMode::Inset;
+    let spread = if invert { -shadow.spread_radius } else { shadow.spread_radius };
+    let dx = shadow.offset.x;
+    let dy = shadow.offset.y;
+    let blur_rect = [
+        x0 + dx - spread,
+        y0 + dy - spread,
+        x1 + dx + spread,
+        y1 + dy + spread,
+    ];
+    let std_dev = shadow.blur_radius * 0.5;
+    let color = color_to_array(&shadow.color);
+    if x0 >= x1 || y0 >= y1 || std_dev <= 0.0 || color[3] == 0.0
+        || !bounds.into_iter().chain(blur_rect).chain([std_dev]).all(f32::is_finite)
+    {
+        return;
+    }
+
+    let radii = &shadow.border_radius;
+    let axes = |size: ple::LayoutSize| [size.width, size.height];
+    let radii = normalized_radii(
+        [axes(radii.top_left), axes(radii.top_right), axes(radii.bottom_right), axes(radii.bottom_left)],
+        x1 - x0,
+        y1 - y0,
+    );
+    let [left, top, right, bottom] = blur_rect;
+    let mut clip = netrender::ScenePath::new();
+    if invert {
+        rounded_contour(&mut clip, bounds, radii, true);
+    } else {
+        let margin = std_dev * 3.0;
+        let halo = [x0.min(left - margin), y0.min(top - margin), x1.max(right + margin), y1.max(bottom + margin)];
+        rounded_contour(&mut clip, halo, [[0.0; 2]; 4], true);
+        rounded_contour(&mut clip, bounds, radii, false);
+    }
+    if left >= right || top >= bottom {
+        if invert {
+            scene.push_shape(netrender::SceneShape {
+                path: clip,
+                fill_color: Some(color),
+                stroke: None,
+                transform_id,
+                clip_rect: NO_CLIP,
+                clip_corner_radii: SHARP_CLIP,
+            });
+        }
+        return;
+    }
+
+    // Classic's analytic brush has one circular radius. Use the shared
+    // radius for its coverage and keep the four original corners in the clip.
+    let radius = radii.into_iter().flatten().fold(f32::INFINITY, f32::min);
+    let radius = if radius > 0.0 { (radius + spread).max(0.0) } else { 0.0 };
+    scene.ops.push(netrender::SceneOp::BoxShadow(SceneBoxShadow {
+        clip,
+        blur_rect,
+        color,
+        radius: radius.min((right - left).min(bottom - top) * 0.5),
+        std_dev,
+        invert,
+        transform_id,
+    }));
 }

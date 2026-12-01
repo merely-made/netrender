@@ -411,6 +411,7 @@ fn transform_id(op: &SceneOp) -> Option<u32> {
         SceneOp::GlyphRun(v) => Some(v.transform_id),
         SceneOp::PushLayer(v) => Some(v.transform_id),
         SceneOp::Fragment(v) => Some(v.transform_id),
+        SceneOp::BoxShadow(v) => Some(v.transform_id),
         SceneOp::PopLayer => None,
     }
 }
@@ -425,6 +426,7 @@ fn transform_id_mut(op: &mut SceneOp) -> Option<&mut u32> {
         SceneOp::GlyphRun(v) => Some(&mut v.transform_id),
         SceneOp::PushLayer(v) => Some(&mut v.transform_id),
         SceneOp::Fragment(v) => Some(&mut v.transform_id),
+        SceneOp::BoxShadow(v) => Some(&mut v.transform_id),
         SceneOp::PopLayer => None,
     }
 }

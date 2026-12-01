@@ -99,6 +99,9 @@ fn full_scan_op_indices(scene: &Scene, tile_rect: [f32; 4]) -> Vec<usize> {
                 }
                 SceneOp::Shape(shape) => world_aabb_shape(shape, scene)
                     .is_some_and(|aabb| aabb_intersects(aabb, tile_rect)),
+                SceneOp::BoxShadow(shadow) => shadow.clip.local_aabb().is_some_and(|bounds| {
+                    aabb_intersects(world_aabb(bounds, shadow.transform_id, scene), tile_rect)
+                }),
                 SceneOp::GlyphRun(run) => world_aabb_glyph_run(run, scene)
                     .is_some_and(|aabb| aabb_intersects(aabb, tile_rect)),
                 // Scope operations are global so every selected tile keeps
@@ -176,6 +179,21 @@ fn indexed_scene_with_all_primitive_kinds() -> Scene {
         ],
         [0.0, 0.0, 0.0, 1.0],
     );
+    let mut shadow_clip = ScenePath::new();
+    shadow_clip.move_to(114.0, 8.0)
+        .line_to(140.0, 8.0)
+        .line_to(140.0, 36.0)
+        .line_to(114.0, 36.0)
+        .close();
+    scene.ops.push(SceneOp::BoxShadow(crate::scene::SceneBoxShadow {
+        clip: shadow_clip,
+        blur_rect: [120.0, 14.0, 134.0, 30.0],
+        color: [0.0, 0.0, 0.0, 0.6],
+        radius: 4.0,
+        std_dev: 2.0,
+        invert: false,
+        transform_id: 0,
+    }));
     // Fragments normally bypass tile indexing, but the index conservatively
     // treats a misplaced fragment op as global. Keep that contract covered.
     scene.place_fragment(7, Transform::IDENTITY);

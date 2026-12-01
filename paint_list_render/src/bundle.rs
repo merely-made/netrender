@@ -692,6 +692,11 @@ fn validate_scene(
                     });
                 }
             }
+            SceneOp::BoxShadow(_) => {
+                return Err(BundleError::InvalidScene {
+                    reason: "analytic shadows are not part of the portable bundle format",
+                });
+            }
             SceneOp::Fragment(_) => {
                 return Err(BundleError::InvalidScene {
                     reason: "retained registry is not serialized in producer scene",
@@ -903,7 +908,7 @@ fn validate_capture_bytes(
         }
         validate_scene(&source.scene, limits, &mut total, &BTreeSet::new())?;
     }
-    crate::preflight_backdrop(env.viewport, &env.commands).map_err(|e| {
+    crate::preflight_backdrop(env.viewport, &env.commands, false).map_err(|e| {
         BundleError::InvalidEnvelope {
             command: Some(e.command),
             reason: e.reason,
@@ -1101,7 +1106,7 @@ fn validate_capture_bytes(
             }
             PaintCmd::DrawBorder(item) => match &item.details {
                 paint_list_api::BorderDetails::Normal(b) => {
-                    crate::emit::admit_normal_border(item, b).map_err(bad)?;
+                    crate::emit::normal_border_mode(item, b, false).map_err(bad)?;
                 }
                 paint_list_api::BorderDetails::NinePatch(_) => {
                     return Err(bad("nine-patch portable replay is not admitted"));

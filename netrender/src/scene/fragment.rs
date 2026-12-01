@@ -241,5 +241,6 @@ fn op_transform_id_mut(op: &mut SceneOp) -> Option<&mut u32> {
         // fragments (fragment content containing Fragment ops); it
         // warns and skips them at lower time.
         SceneOp::Fragment(f) => Some(&mut f.transform_id),
+        SceneOp::BoxShadow(f) => Some(&mut f.transform_id),
     }
 }

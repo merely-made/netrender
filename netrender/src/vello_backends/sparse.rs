@@ -279,7 +279,7 @@ pub(super) fn lower_admitted<C: SparseContext>(
             }
             SceneOp::PushLayer(layer) => push_scene_layer(context, layer, scene),
             SceneOp::PopLayer => context.pop_layer(),
-            SceneOp::Fragment(_) => {
+            SceneOp::Fragment(_) | SceneOp::BoxShadow(_) => {
                 unreachable!("validated before lowering")
             }
         }

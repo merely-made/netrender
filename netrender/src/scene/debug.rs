@@ -121,6 +121,10 @@ pub(super) fn dump_op(out: &mut String, op: &SceneOp) {
         SceneOp::PopLayer => {
             write!(out, "PopLayer").ok();
         }
+        SceneOp::BoxShadow(shadow) => {
+            write!(out, "BoxShadow  rect={:?} sigma={} inset={}", shadow.blur_rect, shadow.std_dev, shadow.invert).ok();
+            dump_modifiers(out, shadow.transform_id, NO_CLIP, SHARP_CLIP);
+        }
         SceneOp::Fragment(f) => {
             write!(out, "Fragment  id={}", f.id).ok();
             dump_modifiers(out, f.transform_id, NO_CLIP, SHARP_CLIP);

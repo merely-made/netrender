@@ -11,7 +11,7 @@ use vello::kurbo::{BezPath, Cap, Join, Point, Rect, RoundedRect, RoundedRectRadi
 use vello::peniko::{self, Fill, FontData};
 
 use crate::scene::{
-    FontBlob, NO_CLIP, PathOp, SceneBlendMode, SceneClip, SceneGlyphRun, SceneLayer, SceneRect,
+    FontBlob, NO_CLIP, PathOp, SceneBlendMode, SceneBoxShadow, SceneClip, SceneGlyphRun, SceneLayer, SceneRect,
     SceneShape, SceneStroke, SceneStrokeCap, SceneStrokeJoin, Transform,
 };
 
@@ -301,6 +301,23 @@ pub(crate) fn build_bez_path(path: &crate::scene::ScenePath) -> BezPath {
         }
     }
     bp
+}
+
+pub(super) fn emit_box_shadow(
+    scene: &mut vello::Scene,
+    shadow: &SceneBoxShadow,
+    transforms: &[Transform],
+) {
+    let [x0, y0, x1, y1] = shadow.blur_rect.map(f64::from);
+    scene.draw_blurred_rounded_rect_in(
+        &build_bez_path(&shadow.clip),
+        transform_to_affine(&transforms[shadow.transform_id as usize]),
+        Rect::new(x0, y0, x1, y1),
+        unpremultiply_color(shadow.color),
+        f64::from(shadow.radius),
+        f64::from(shadow.std_dev),
+        shadow.invert,
+    );
 }
 
 pub(super) fn emit_shape(vscene: &mut vello::Scene, shape: &SceneShape, transforms: &[Transform]) {

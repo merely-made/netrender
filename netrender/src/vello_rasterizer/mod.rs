@@ -59,7 +59,7 @@ use crate::scene::{ImageKey, Scene, SceneOp, Transform};
 mod emit;
 mod emit_paint;
 pub(crate) use emit::{build_bez_path, emit_push_layer};
-use emit::{emit_glyph_run, emit_rect, emit_shape, emit_stroke};
+use emit::{emit_box_shadow, emit_glyph_run, emit_rect, emit_shape, emit_stroke};
 use emit_paint::{emit_gradient, emit_image, emit_pattern};
 /// Phase 2' / 5' scope: rects + images, with per-primitive transform
 /// and clip. Gradients in `scene` are silently ignored (Phase 8').
@@ -238,6 +238,7 @@ fn scene_to_vello_with_inputs<'a>(
                     missing_images.push(key);
                 }
             }
+            SceneOp::BoxShadow(shadow) => emit_box_shadow(&mut vscene, shadow, &view.transforms),
             SceneOp::Shape(shape) => emit_shape(&mut vscene, shape, view.transforms.as_ref()),
             SceneOp::GlyphRun(run) => emit_glyph_run(
                 &mut vscene,

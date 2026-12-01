@@ -27,10 +27,20 @@ pub fn translate_paint_cmd_stream(
     fonts: &[FontResource],
     images: &[ImageResource],
 ) -> Result<TranslatedDisplayList, TranslationError> {
+    translate_stream(viewport, commands, fonts, images, TranslationMode::Portable)
+}
+
+pub(super) fn translate_stream(
+    viewport: paint_list_api::DeviceIntSize,
+    commands: &[PaintCmd],
+    fonts: &[FontResource],
+    images: &[ImageResource],
+    mode: TranslationMode,
+) -> Result<TranslatedDisplayList, TranslationError> {
     // Admit the whole command stream before creating a scene or registering
     // resources. A later unsupported border cannot leave a partial scene.
-    preflight_backdrop(viewport, commands)?;
-    preflight_borders(commands, images)?;
+    preflight_backdrop(viewport, commands, mode == TranslationMode::Live)?;
+    preflight_borders(commands, images, mode)?;
     let viewport_w = viewport.width.max(0) as u32;
     let viewport_h = viewport.height.max(0) as u32;
     let mut scene = Scene::new(viewport_w, viewport_h);
@@ -167,7 +177,7 @@ pub fn translate_paint_cmd_stream(
                     emit_nine_patch(&mut scene, border, np, &image_map, tid)
                 }
                 ple::BorderDetails::Normal(sides) => {
-                    let mode = admit_normal_border(border, sides)
+                    let mode = mode.normal_border(border, sides)
                         .expect("border preflight already admitted this command");
                     emit_border_first_cut(&mut scene, border, sides, mode, tid);
                 }
@@ -295,6 +305,10 @@ pub fn translate_paint_cmd_stream(
                 }));
             }
             PaintCmd::DrawShadow(s) => {
+                if s.blur_radius > 0.0 && mode != TranslationMode::Portable {
+                    emit_analytic_shadow(&mut scene, s, tid);
+                    continue;
+                }
                 if matches!(s.clip_mode, ple::BoxShadowClipMode::Inset) {
                     // Inset: the shadow fills `box_bounds` (the padding box) MINUS
                     // an inner "hole" — the box offset by `offset` and contracted by

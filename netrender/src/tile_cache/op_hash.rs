@@ -59,6 +59,10 @@ pub(crate) fn hash_op_fields(h: &mut DefaultHasher, op: &SceneOp) {
             hash::hash_push_layer(h, l);
         }
         SceneOp::PopLayer => h.write_u8(0xFF),
+        SceneOp::BoxShadow(shadow) => {
+            h.write_u8(8);
+            hash::hash_box_shadow(h, shadow);
+        }
         SceneOp::Fragment(f) => {
             h.write_u8(0xF0);
             h.write_u64(f.id);
@@ -81,5 +85,6 @@ pub(crate) fn op_transform_id(op: &SceneOp) -> Option<u32> {
         SceneOp::PushLayer(l) => Some(l.transform_id),
         SceneOp::PopLayer => None,
         SceneOp::Fragment(f) => Some(f.transform_id),
+        SceneOp::BoxShadow(f) => Some(f.transform_id),
     }
 }

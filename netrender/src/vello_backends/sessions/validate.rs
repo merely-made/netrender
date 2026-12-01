@@ -248,7 +248,7 @@ pub(in crate::vello_backends) fn scene(
                 true
             }
             // Operation-level admission rejects these before parameter checks.
-            SceneOp::Fragment(_) => unreachable!(),
+            SceneOp::Fragment(_) | SceneOp::BoxShadow(_) => unreachable!(),
         };
         if !valid {
             return Err(invalid(

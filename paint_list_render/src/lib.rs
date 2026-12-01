@@ -13,26 +13,11 @@
 //! this crate walks the command stream and produces a
 //! [`netrender::Scene`] the renderer can rasterize.
 //!
-//! It depends only on `netrender` + `paint_list_api`, so any engine on
-//! either side of the path-dep boundary (genet, nematic, inker, …) can
-//! reuse it. The genet-specific glue that *consumes* the translator
-//! output — building blurred box-shadow masks on the GPU, compositing
-//! external textures, the painter message loop — stays in genet's
-//! `components/paint` crate; see
-//! `genet/docs/2026-05-20_paintlist_extraction_plan.md`.
-//!
-//! ## Mapping summary
-//!
-//! Most variants map 1:1 to a `netrender::SceneOp`. The painter-side
-//! gaps flagged for follow-up (`DrawPath`, `DrawStroke`, inset
-//! `DrawShadow`) emit a fallback or `warn!`-and-skip. Borders whose
-//! style or geometry cannot be represented return a translation error.
-//!
-//! `DrawShadow` is fully wired for outset shadows: hard shadows
-//! (blur 0) lower to a solid rect; blurred ones record a
-//! [`BoxShadowMaskRequest`] (built GPU-side by the painter via
-//! `Renderer::build_box_shadow_mask`) and push the matching mask
-//! image op into the scene at the right paint position.
+//! In live scenes, blurred box shadows carry local geometry to Classic
+//! Vello's analytic brush. Portable command-stream translation preserves
+//! the mask-request representation used by resource bundles. External
+//! textures are in-order image ops whose source is staged by the host.
+//! Live normal borders with unsupported styles use a solid fallback.
 
 use std::collections::HashMap;
 use std::fmt;
@@ -112,8 +97,8 @@ pub struct TranslatedDisplayList {
     pub box_shadow_masks: Vec<BoxShadowMaskRequest>,
 }
 
-/// A paint command that cannot be translated without changing its border
-/// appearance. The command index refers to the original command stream.
+/// A command that fails translation admission. The index refers to the
+/// original command stream.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct TranslationError {
     pub command: usize,
@@ -128,14 +113,14 @@ impl fmt::Display for TranslationError {
 
 impl std::error::Error for TranslationError {}
 
-/// Validate the bounded backdrop slice before any scene is constructed.
+/// Validate the bounded backdrop slice and the scopes it depends on.
 fn preflight_backdrop(
     viewport: ple::DeviceIntSize,
     commands: &[PaintCmd],
+    check_all_scopes: bool,
 ) -> Result<(), TranslationError> {
-    if !commands
-        .iter()
-        .any(|c| matches!(c, PaintCmd::DrawBackdropBlur(_)))
+    if !check_all_scopes
+        && !commands.iter().any(|c| matches!(c, PaintCmd::DrawBackdropBlur(_)))
     {
         return Ok(());
     }
@@ -201,13 +186,14 @@ fn preflight_backdrop(
 fn preflight_borders(
     commands: &[PaintCmd],
     images: &[ImageResource],
+    mode: TranslationMode,
 ) -> Result<(), TranslationError> {
     for (command, cmd) in commands.iter().enumerate() {
         let PaintCmd::DrawBorder(border) = cmd else {
             continue;
         };
         let reason = match &border.details {
-            ple::BorderDetails::Normal(sides) => admit_normal_border(border, sides).err(),
+            ple::BorderDetails::Normal(sides) => mode.normal_border(border, sides).err(),
             ple::BorderDetails::NinePatch(np) => {
                 let bounds = &border.placement.bounds;
                 let widths = &border.widths;
@@ -261,16 +247,31 @@ fn preflight_borders(
 
 /// Translate a [`PaintList`] into a [`netrender::Scene`]. External textures
 /// become normal in-order scene images; hosts needing their source lifecycle
-/// use [`translate_envelope_with_external_textures`] or
-/// [`translate_paint_cmd_stream`] for the associated staging metadata.
+/// use [`translate_live_paint_list`] for the associated staging metadata.
 pub fn translate_paint_list<L: PaintList>(list: &L) -> Result<Scene, TranslationError> {
-    translate_paint_cmd_stream(
+    translate_list(list, TranslationMode::Scene).map(|translated| translated.scene)
+}
+
+/// Translate paint for an interactive document. Finite normal borders with
+/// unsupported styles or geometry use solid sides, preserving the rest of
+/// the frame. Invalid geometry and malformed command scopes remain errors.
+pub fn translate_live_paint_list<L: PaintList>(
+    list: &L,
+) -> Result<TranslatedDisplayList, TranslationError> {
+    translate_list(list, TranslationMode::Live)
+}
+
+fn translate_list<L: PaintList>(
+    list: &L,
+    mode: TranslationMode,
+) -> Result<TranslatedDisplayList, TranslationError> {
+    stream::translate_stream(
         list.viewport(),
         list.commands(),
         list.fonts(),
         list.images(),
+        mode,
     )
-    .map(|translated| translated.scene)
 }
 
 /// Receive-side companion: translate a wire envelope. Thin wrapper
@@ -306,13 +307,14 @@ pub fn translate_paint_cmds_to_fragment(
     fonts: &[FontResource],
     images: &[ImageResource],
 ) -> Result<netrender::scene::SceneFragment, TranslationError> {
-    // Viewport only sizes the translator's box-shadow mask scratch;
-    // fragment content never reads it. Use a nominal square.
-    let translated = translate_paint_cmd_stream(
+    // Fragment content has no viewport of its own. Its shadows use local
+    // geometry and follow the fragment placement transform.
+    let translated = stream::translate_stream(
         paint_list_api::DeviceIntSize::new(1, 1),
         commands,
         fonts,
         images,
+        TranslationMode::Scene,
     )?;
     if !translated.external_textures.is_empty() {
         log::warn!(
@@ -320,14 +322,6 @@ pub fn translate_paint_cmds_to_fragment(
              external textures are per-frame composite state and cannot be retained in a \
              fragment (Path-B leaves keep the envelope path)",
             translated.external_textures.len()
-        );
-    }
-    if !translated.box_shadow_masks.is_empty() {
-        log::warn!(
-            "translate_paint_cmds_to_fragment: {} blurred box-shadow mask request(s) dropped — \
-             mask textures are built per frame by the host painter; draw blurred shadows \
-             outside the fragment, or accept the sharp-shadow fallback inside it",
-            translated.box_shadow_masks.len()
         );
     }
     Ok(netrender::scene::SceneFragment::from_scene(
@@ -349,5 +343,22 @@ pub fn translate_envelope_with_external_textures(
 }
 
 mod stream;
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum TranslationMode {
+    Portable,
+    Scene,
+    Live,
+}
+
+impl TranslationMode {
+    fn normal_border(
+        self,
+        border: &ple::BorderItem,
+        sides: &ple::NormalBorder,
+    ) -> Result<NormalBorderMode, &'static str> {
+        normal_border_mode(border, sides, self == Self::Live)
+    }
+}
 
 pub use stream::translate_paint_cmd_stream;

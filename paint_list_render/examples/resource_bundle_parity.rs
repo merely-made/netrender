@@ -66,6 +66,7 @@ fn physical_scene(logical: &Scene, width: u32, height: u32, scale: f32) -> Resul
             ),
             SceneOp::PushLayer(v) => (&mut v.transform_id, None),
             SceneOp::Fragment(v) => (&mut v.transform_id, None),
+            SceneOp::BoxShadow(v) => (&mut v.transform_id, None),
             SceneOp::PopLayer => continue,
         };
         if *id >= offset {

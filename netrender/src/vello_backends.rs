@@ -285,6 +285,7 @@ fn validate_scene_operations(
             SceneOp::GlyphRun(v) => Some(v.transform_id),
             SceneOp::PushLayer(v) => Some(v.transform_id),
             SceneOp::Fragment(v) => Some(v.transform_id),
+        SceneOp::BoxShadow(v) => Some(v.transform_id),
             SceneOp::PopLayer => None,
         };
         if transform_id.is_some_and(|id| id as usize >= scene.transforms.len()) {
@@ -319,6 +320,9 @@ fn validate_scene_operations(
                     "GlyphRun",
                     "text resources require an owned CpuSession or HybridSession",
                 ));
+            }
+            SceneOp::BoxShadow(_) if backend != VelloBackend::Classic => {
+                return Err(unsupported(backend, op_index, "BoxShadow", "analytic blur requires Classic"));
             }
             SceneOp::Fragment(_) if backend != VelloBackend::Classic => {
                 return Err(unsupported(

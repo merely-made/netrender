@@ -175,6 +175,15 @@ impl FrameIndex {
                     let aabb = world_aabb_stroke(s, scene);
                     Some((aabb, digest(aabb, |h| hash_stroke(h, s))))
                 }
+                SceneOp::BoxShadow(shadow) => shadow.clip.local_aabb().map(|bounds| {
+                    let aabb = world_aabb(bounds, shadow.transform_id, scene);
+                    (aabb, digest(aabb, |h| {
+                        super::hash::hash_box_shadow(h, shadow);
+                        for value in scene.transforms[shadow.transform_id as usize].m {
+                            h.write_u32(value.to_bits());
+                        }
+                    }))
+                }),
                 SceneOp::Shape(s) => world_aabb_shape(s, scene)
                     .map(|aabb| (aabb, digest(aabb, |h| hash_shape(h, s)))),
                 SceneOp::GlyphRun(r) => world_aabb_glyph_run(r, scene).map(|aabb| {
