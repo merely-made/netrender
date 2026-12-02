@@ -169,6 +169,53 @@ fn joined_rounded_border_preserves_transparent_hole_corners_and_side_alpha() {
 }
 
 #[test]
+#[cfg(feature = "replay-cpu")]
+fn groove_border_reverses_shades_across_rounded_translucent_bands() {
+    let mut c = joined_border_capture(LayoutSize::new(11.0, 10.0));
+    let PaintCmd::DrawBorder(border) = &mut c.envelope.commands[0] else {
+        unreachable!()
+    };
+    border.widths = LayoutSideOffsets::new(5.0, 7.0, 5.0, 7.0);
+    let BorderDetails::Normal(sides) = &mut border.details else {
+        unreachable!()
+    };
+    let groove = BorderSide {
+        style: BorderStyle::Groove,
+        color: ColorF::new(0.0, 0.0, 0.0, 0.5),
+    };
+    sides.top = groove;
+    sides.right = groove;
+    sides.bottom = groove;
+    sides.left = groove;
+    let scene = translate_capture(&c).unwrap().scene;
+    let mut cpu = netrender::vello_backends::CpuSession::new(
+        netrender::vello_backends::SparseResourceLimits::default(),
+    );
+    let image = cpu.render(&scene).unwrap();
+    let pixels = image.data_as_u8_slice();
+    let at = |x: usize, y: usize| &pixels[(y * 24 + x) * 4..(y * 24 + x + 1) * 4];
+    assert_eq!(at(0, 0), [0, 0, 0, 0], "rounded exterior");
+    assert_eq!(at(12, 12), [0, 0, 0, 0], "transparent interior");
+    for (dark, light) in [
+        (at(12, 1), at(12, 3)),
+        (at(19, 12), at(22, 12)),
+        (at(12, 20), at(12, 22)),
+        (at(1, 12), at(5, 12)),
+    ] {
+        assert!(dark[0] <= 1 && light[0] > 35, "{dark:?} / {light:?}");
+        for pixel in [dark, light] {
+            assert!(pixel[3].abs_diff(128) <= 1, "{pixel:?}");
+        }
+    }
+    assert!(
+        at(12, 2)[3].abs_diff(128) <= 2,
+        "fractional band seam: {:?}",
+        at(12, 2)
+    );
+    assert!(at(6, 6)[3] > 100, "joined rounded corner: {:?}", at(6, 6));
+}
+
+#[test]
 fn shadow_geometry_cannot_silently_drop_radius_or_transformed_blur() {
     let bounds = LayoutRect::new(LayoutPoint::new(0.0, 0.0), LayoutPoint::new(2.0, 2.0));
     let base = ShadowItem {

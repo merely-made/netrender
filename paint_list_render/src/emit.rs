@@ -498,10 +498,42 @@ fn inner_seam(outer: [f32; 2], inner: [f32; 2], center: [f32; 2], radius: [f32; 
     ]
 }
 
-/// Joined solid side polygons share diagonal seams. The rounded ring clips
+fn inset_border_radii(
+    outer: [[f32; 2]; 4],
+    [top, right, bottom, left]: [f32; 4],
+    [x0, y0, x1, y1]: [f32; 4],
+) -> [[f32; 2]; 4] {
+    let inset = [[left, top], [right, top], [right, bottom], [left, bottom]];
+    normalized_radii(
+        std::array::from_fn(|i| {
+            [
+                (outer[i][0] - inset[i][0]).max(0.0),
+                (outer[i][1] - inset[i][1]).max(0.0),
+            ]
+        }),
+        x1 - x0,
+        y1 - y0,
+    )
+}
+
+fn border_ring(
+    outside: [f32; 4],
+    outside_radii: [[f32; 2]; 4],
+    inside: [f32; 4],
+    inside_radii: [[f32; 2]; 4],
+) -> netrender::ScenePath {
+    let mut ring = netrender::ScenePath::new();
+    rounded_contour(&mut ring, outside, outside_radii, true);
+    if inside[2] > inside[0] && inside[3] > inside[1] {
+        rounded_contour(&mut ring, inside, inside_radii, false);
+    }
+    ring
+}
+
+/// Joined side polygons share diagonal seams. The rounded ring clips
 /// their union, so side colors never paint overlapping square rectangles or
 /// leak into the transparent inner hole. Corner ellipses retain both axes.
-fn emit_joined_solid_border(
+fn emit_joined_border(
     scene: &mut Scene,
     border: &ple::BorderItem,
     sides: &ple::NormalBorder,
@@ -517,7 +549,7 @@ fn emit_joined_solid_border(
         return;
     }
     let effective = |width: f32, side: ple::BorderSide| {
-        if side.style == ple::BorderStyle::Solid {
+        if matches!(side.style, ple::BorderStyle::Solid | ple::BorderStyle::Groove) {
             width.max(0.0)
         } else {
             0.0
@@ -555,22 +587,9 @@ fn emit_joined_solid_border(
         width,
         height,
     );
-    let inner = normalized_radii(
-        [
-            [(outer[0][0] - left).max(0.0), (outer[0][1] - top).max(0.0)],
-            [(outer[1][0] - right).max(0.0), (outer[1][1] - top).max(0.0)],
-            [
-                (outer[2][0] - right).max(0.0),
-                (outer[2][1] - bottom).max(0.0),
-            ],
-            [
-                (outer[3][0] - left).max(0.0),
-                (outer[3][1] - bottom).max(0.0),
-            ],
-        ],
-        ix1 - ix0,
-        iy1 - iy0,
-    );
+    let outside = [x0, y0, x1, y1];
+    let inside = [ix0, iy0, ix1, iy1];
+    let inner = inset_border_radii(outer, [top, right, bottom, left], inside);
     let mut seam = [[ix0, iy0], [ix1, iy0], [ix1, iy1], [ix0, iy1]];
     if ix1 > ix0 && iy1 > iy0 {
         for (i, (outer_corner, center)) in [
@@ -585,24 +604,61 @@ fn emit_joined_solid_border(
             seam[i] = inner_seam(outer_corner, seam[i], center, inner[i]);
         }
     }
-    let mut ring = netrender::ScenePath::new();
-    rounded_contour(&mut ring, [x0, y0, x1, y1], outer, true);
-    if ix1 > ix0 && iy1 > iy0 {
-        rounded_contour(&mut ring, [ix0, iy0, ix1, iy1], inner, false);
+    let sectors = [
+        (top, sides.top, [[x0, y0], [x1, y0], seam[1], seam[0]]),
+        (right, sides.right, [[x1, y0], [x1, y1], seam[2], seam[1]]),
+        (bottom, sides.bottom, [[x1, y1], [x0, y1], seam[3], seam[2]]),
+        (left, sides.left, [[x0, y1], [x0, y0], seam[0], seam[3]]),
+    ];
+    let has_groove = sectors
+        .iter()
+        .any(|(w, side, _)| *w > 0.0 && side.style == ple::BorderStyle::Groove);
+    if !has_groove {
+        emit_border_band(
+            scene,
+            border_ring(outside, outer, inside, inner),
+            &sectors,
+            tid,
+            None,
+        );
+        return;
     }
-    let active_colors: Vec<_> = [
-        (top, sides.top.color),
-        (right, sides.right.color),
-        (bottom, sides.bottom.color),
-        (left, sides.left.color),
-    ]
-    .into_iter()
-    .filter_map(|(w, c)| if w > 0.0 { Some(c) } else { None })
-    .collect();
-    if active_colors.iter().all(|c| *c == active_colors[0]) {
+
+    let middle = std::array::from_fn(|i| outside[i].midpoint(inside[i]));
+    let middle_radii = inset_border_radii(
+        outer,
+        [middle[1] - y0, x1 - middle[2], y1 - middle[3], middle[0] - x0],
+        middle,
+    );
+    // Add both bands in isolation to preserve coverage across their midpoint.
+    push_border_layer(scene, SceneClip::None, netrender::SceneCompose::SrcOver, 0);
+    for (ring, outer_band) in [
+        (border_ring(outside, outer, middle, middle_radii), true),
+        (border_ring(middle, middle_radii, inside, inner), false),
+    ] {
+        emit_border_band(scene, ring, &sectors, tid, Some(outer_band));
+    }
+    scene.pop_layer();
+}
+
+type BorderSector = (f32, ple::BorderSide, [[f32; 2]; 4]);
+
+fn emit_border_band(
+    scene: &mut Scene,
+    ring: netrender::ScenePath,
+    sectors: &[BorderSector; 4],
+    tid: u32,
+    outer_band: Option<bool>,
+) {
+    let mut active_colors = sectors
+        .iter()
+        .filter(|(w, _, _)| *w > 0.0)
+        .map(|(_, side, _)| side.color);
+    let first = active_colors.next().expect("joined border has a visible side");
+    if outer_band.is_none() && active_colors.all(|c| c == first) {
         scene.push_shape(netrender::SceneShape {
             path: ring,
-            fill_color: Some(color_to_array(&active_colors[0])),
+            fill_color: Some(color_to_array(&first)),
             stroke: None,
             transform_id: tid,
             clip_rect: NO_CLIP,
@@ -610,36 +666,22 @@ fn emit_joined_solid_border(
         });
         return;
     }
-    scene.push_layer(SceneLayer {
-        clip: SceneClip::Path(ring),
-        alpha: 1.0,
-        blend_mode: SceneBlendMode::Normal,
-        compose: netrender::SceneCompose::SrcOver,
-        transform_id: tid,
-        backdrop_filter: None,
-        filters: Vec::new(),
-    });
-    for (w, color, points) in [
-        (top, sides.top.color, [[x0, y0], [x1, y0], seam[1], seam[0]]),
-        (
-            right,
-            sides.right.color,
-            [[x1, y0], [x1, y1], seam[2], seam[1]],
-        ),
-        (
-            bottom,
-            sides.bottom.color,
-            [[x1, y1], [x0, y1], seam[3], seam[2]],
-        ),
-        (
-            left,
-            sides.left.color,
-            [[x0, y1], [x0, y0], seam[0], seam[3]],
-        ),
-    ] {
+    let compose = if outer_band.is_some() {
+        netrender::SceneCompose::Plus
+    } else {
+        netrender::SceneCompose::SrcOver
+    };
+    push_border_layer(scene, SceneClip::Path(ring), compose, tid);
+    for (index, &(w, side, points)) in sectors.iter().enumerate() {
         if w == 0.0 {
             continue;
         }
+        let color = match outer_band {
+            Some(outer) if side.style == ple::BorderStyle::Groove => {
+                groove_shade(side.color, outer == matches!(index, 0 | 3))
+            }
+            _ => side.color,
+        };
         let mut path = netrender::ScenePath::new();
         path.move_to(points[0][0], points[0][1]);
         for p in &points[1..] {
@@ -649,15 +691,7 @@ fn emit_joined_solid_border(
         // Adjacent antialiased coverage is a partition, so add its premultiplied
         // RGBA instead of attenuating earlier coverage with SrcOver. The outer
         // ring layer subsequently composes this isolated result over its parent.
-        scene.push_layer(SceneLayer {
-            clip: SceneClip::None,
-            alpha: 1.0,
-            blend_mode: SceneBlendMode::Normal,
-            compose: netrender::SceneCompose::Plus,
-            transform_id: 0,
-            backdrop_filter: None,
-            filters: Vec::new(),
-        });
+        push_border_layer(scene, SceneClip::None, netrender::SceneCompose::Plus, 0);
         scene.push_shape(netrender::SceneShape {
             path,
             fill_color: Some(color_to_array(&color)),
@@ -671,9 +705,32 @@ fn emit_joined_solid_border(
     scene.pop_layer();
 }
 
+fn push_border_layer(scene: &mut Scene, clip: SceneClip, compose: netrender::SceneCompose, tid: u32) {
+    scene.push_layer(SceneLayer {
+        clip,
+        alpha: 1.0,
+        blend_mode: SceneBlendMode::Normal,
+        compose,
+        transform_id: tid,
+        backdrop_filter: None,
+        filters: Vec::new(),
+    });
+}
+
+fn groove_shade(color: ple::ColorF, dark: bool) -> ple::ColorF {
+    let shade = |channel: f32| {
+        if dark {
+            channel * 0.67
+        } else {
+            channel + (1.0 - channel) * 0.33
+        }
+    };
+    ple::ColorF::new(shade(color.r), shade(color.g), shade(color.b), color.a)
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum NormalBorderMode {
-    JoinedSolid,
+    Joined,
     UniformPattern,
     SolidFallback,
 }
@@ -741,9 +798,11 @@ pub(crate) fn normal_border_mode(
         (widths.left, sides.left),
     ]
     .iter()
-    .all(|(width, side)| *width <= 0.0 || matches!(side.style, BS::Solid | BS::None | BS::Hidden))
+    .all(|(width, side)| {
+        *width <= 0.0 || matches!(side.style, BS::Solid | BS::Groove | BS::None | BS::Hidden)
+    })
     {
-        return Ok(NormalBorderMode::JoinedSolid);
+        return Ok(NormalBorderMode::Joined);
     }
 
     // Patterned strokes cannot carry per-side colors, widths, or styles. Their
@@ -780,20 +839,20 @@ pub(crate) fn emit_border_first_cut(
     tid: u32,
 ) {
     match mode {
-        NormalBorderMode::JoinedSolid => {
-            emit_joined_solid_border(scene, border, sides, tid);
+        NormalBorderMode::Joined => {
+            emit_joined_border(scene, border, sides, tid);
             return;
         }
         NormalBorderMode::SolidFallback => {
-            use ple::BorderStyle::{Hidden, None, Solid};
+            use ple::BorderStyle::{Groove, Hidden, None, Solid};
             log::debug!("using a solid fallback for unsupported normal border geometry");
             let mut sides = *sides;
             for side in [&mut sides.top, &mut sides.right, &mut sides.bottom, &mut sides.left] {
-                if !matches!(side.style, None | Hidden) {
+                if !matches!(side.style, None | Hidden | Groove) {
                     side.style = Solid;
                 }
             }
-            emit_joined_solid_border(scene, border, &sides, tid);
+            emit_joined_border(scene, border, &sides, tid);
             return;
         }
         NormalBorderMode::UniformPattern => {}
