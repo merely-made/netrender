@@ -17,6 +17,7 @@
 //! - 5.3 master handoff — z-order preserved through `frame.layers`;
 //!   consumer can encode + submit `copy_texture_to_texture` from
 //!   `frame.master` using `frame.handles`, blits only on dirty.
+#![cfg(feature = "classic-vello")]
 
 use netrender::{
     Compositor, CompositorSurface, LayerPresent, NetrenderOptions, PresentedFrame, Scene,

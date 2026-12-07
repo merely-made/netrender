@@ -16,6 +16,7 @@
 //! - `p5prime_03_alpha_tint` — push image with achromatic tint
 //!   `[0.5, 0.5, 0.5, 0.5]` (50% alpha multiplier on a premultiplied
 //!   white image); verify alpha modulation.
+#![cfg(feature = "classic-vello")]
 
 use netrender::{ImageData, Scene, boot, vello_rasterizer::scene_to_vello};
 use vello::{AaConfig, AaSupport, RenderParams, Renderer, RendererOptions, peniko::Color};

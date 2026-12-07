@@ -18,7 +18,7 @@ impl Renderer {
         {
             false
         }
-        #[cfg(not(not(feature = "classic-vello")))]
+        #[cfg(feature = "classic-vello")]
         {
             self.tile_cache.is_some()
                 && self
@@ -30,7 +30,7 @@ impl Renderer {
     }
 }
 
-#[cfg(all(test, not(not(feature = "classic-vello"))))]
+#[cfg(all(test, feature = "classic-vello"))]
 mod tests {
     use crate::{NetrenderOptions, boot, create_netrender_instance};
 

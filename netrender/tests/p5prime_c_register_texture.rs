@@ -13,6 +13,7 @@
 //! - `p5c_01_register_texture_round_trip` — upload a known pattern
 //!   to a wgpu::Texture, register it with vello, draw it through a
 //!   netrender Scene, verify the pattern survives.
+#![cfg(feature = "classic-vello")]
 
 use std::collections::HashMap;
 

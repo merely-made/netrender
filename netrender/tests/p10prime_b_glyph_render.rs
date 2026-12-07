@@ -8,6 +8,7 @@
 //!
 //! Loads the repository's bundled Inter subset, constructs a glyph
 //! run, runs it through render_vello, and verifies pixels are painted.
+#![cfg(feature = "classic-vello")]
 
 use std::sync::Arc;
 

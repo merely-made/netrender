@@ -11,6 +11,7 @@
 //! until the sparse adapters have real resource hydration/registry seams.
 
 #![cfg(all(feature = "vello-all", not(target_arch = "wasm32")))]
+#![cfg(feature = "classic-vello")]
 
 use netrender::vello_backends::{
     BackendAdmissionError, VelloBackend, scene_to_vello_cpu, scene_to_vello_hybrid,

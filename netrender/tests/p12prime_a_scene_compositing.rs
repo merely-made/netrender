@@ -29,6 +29,7 @@
 //!   p12a_04_root_alpha_invalidates_tile_cache
 //!                                  — changing root_alpha invalidates
 //!                                    cached tile-Scenes
+#![cfg(feature = "classic-vello")]
 
 use netrender::{ColorLoad, NetrenderOptions, Scene, SceneBlendMode, boot, create_netrender_instance};
 

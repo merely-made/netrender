@@ -22,6 +22,7 @@
 //! - `p7prime_06_image_cache_evicts_on_key_drop` — a key that
 //!   disappears from `scene.image_sources` is evicted from the
 //!   rasterizer's image cache.
+#![cfg(feature = "classic-vello")]
 
 use netrender::{ImageData, Scene, TileCache, boot, vello_tile_rasterizer::VelloTileRasterizer};
 use vello::peniko::Color;

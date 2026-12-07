@@ -16,6 +16,7 @@
 //! `scene_to_vello` translator — but here the path goes through
 //! `create_netrender_instance` + `Renderer::render_vello`, the
 //! shape an embedder would use.
+#![cfg(feature = "classic-vello")]
 
 use std::path::{Path, PathBuf};
 

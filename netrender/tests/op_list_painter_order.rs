@@ -20,6 +20,7 @@
 //! - `op_order_03_op_list_holds_six_variant_kinds`: structural
 //!   check — `Scene::ops` accepts every SceneOp variant from the
 //!   public push helpers and reports them in push order.
+#![cfg(feature = "classic-vello")]
 
 use netrender::{
     ColorLoad, ImageData, NetrenderOptions, Scene, SceneOp, boot, create_netrender_instance,

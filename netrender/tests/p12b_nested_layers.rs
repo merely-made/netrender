@@ -20,6 +20,7 @@
 //!     `ScenePath` clip on a layer culls pixels outside the path.
 //!   p12b_04_nested_layers_compose — alpha-layer outside, clip-
 //!     layer inside; both effects apply.
+#![cfg(feature = "classic-vello")]
 
 use netrender::{
     ColorLoad, NetrenderOptions, PathOp, Scene, SceneClip, SceneLayer, ScenePath, boot,

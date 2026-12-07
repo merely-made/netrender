@@ -14,6 +14,7 @@
 //!    and verify that the blurred edge actually widens (no σ-clip
 //!    artifact at radius 64). Skipped vacuously without a working
 //!    wgpu adapter.
+#![cfg(feature = "classic-vello")]
 
 mod gpu_smoke {
     use netrender::{boot, create_netrender_instance, NetrenderOptions};

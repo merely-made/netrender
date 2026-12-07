@@ -15,6 +15,7 @@
 //! Content includes rects, strokes, and solid images — deterministic under vello's
 //! area AA on a single device, which is what makes byte-equality a
 //! usable oracle (the same choice the pa/p2 golden suites made).
+#![cfg(feature = "classic-vello")]
 
 use netrender::scene::{SceneFragment, Transform};
 use netrender::{

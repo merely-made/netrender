@@ -24,6 +24,7 @@
 //! Receipt: a 64×64 red rect renders to all-(255, 0, 0, 255) bytes.
 //! Vello blends in sRGB-encoded space; for primary opaque red the
 //! storage value is sRGB(1.0, 0, 0, 1.0) = (255, 0, 0, 255).
+#![cfg(feature = "classic-vello")]
 
 use vello::{
     AaConfig, AaSupport, RenderParams, Renderer, RendererOptions, Scene,

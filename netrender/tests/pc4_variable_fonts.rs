@@ -18,6 +18,7 @@
 //! distinct" requires a variable font on disk (e.g., Bahnschrift
 //! on Windows, Roboto Flex on Linux). That GPU smoke lives at the
 //! end of this file and skips vacuously when no VF is available.
+#![cfg(feature = "classic-vello")]
 
 use std::sync::Arc;
 

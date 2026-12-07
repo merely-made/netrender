@@ -21,6 +21,7 @@
 //!   angle 0, red at start, blue at end; sample on the +x axis (just
 //!   past seam) is red, on the -x axis (halfway around) is purple
 //!   (sRGB-encoded midpoint of red→blue).
+#![cfg(feature = "classic-vello")]
 
 use netrender::{Scene, boot, vello_rasterizer::scene_to_vello};
 use vello::{AaConfig, AaSupport, RenderParams, Renderer, RendererOptions, peniko::Color};

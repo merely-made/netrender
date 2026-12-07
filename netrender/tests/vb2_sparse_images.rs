@@ -8,6 +8,7 @@
 //! These synthetic semantic anchors do not constitute specimen-panel acceptance.
 
 #![cfg(any(feature = "vello-cpu", feature = "vello-hybrid"))]
+#![cfg(feature = "classic-vello")]
 
 use netrender::vello_backends::{SparseResourceLimits, SparseResourceStats, SparseSessionError};
 use netrender::{ImageData, NO_CLIP, Scene, SceneClip, SceneImage, SceneLayer, SceneOp, Transform};

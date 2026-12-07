@@ -19,6 +19,7 @@
 //! wgpu adapter; it'll skip on systems without a working adapter
 //! (boot returns Err, and the test panics with a clear "wgpu boot"
 //! message — same shape as p7prime_renderer_integration uses).
+#![cfg(feature = "classic-vello")]
 
 use std::time::Duration;
 

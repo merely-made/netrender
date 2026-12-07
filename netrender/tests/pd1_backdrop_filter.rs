@@ -17,6 +17,7 @@
 //!    (lower local variance) than the same region without the
 //!    filter. The receipt the roadmap calls for: "frosted-glass nav
 //!    bar over a busy background."
+#![cfg(feature = "classic-vello")]
 
 use netrender::scene::{Scene, SceneClip, SceneFilter, SceneLayer, SceneOp};
 use netrender::tile_cache::TileCache;

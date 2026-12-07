@@ -8,6 +8,7 @@
 //! Reused and fresh oracle renderers share one Device/Queue. Scene geometry/key
 //! stay constant while only mask parameters change. Optional captures are receipt
 //! output, not fixtures used by the assertions.
+#![cfg(feature = "classic-vello")]
 use netrender::{
     boot, create_netrender_instance,
     scene::{SceneFragment, Transform},

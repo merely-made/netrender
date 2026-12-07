@@ -10,6 +10,7 @@
 //! CSS filter must travel through the renderer's element-filter preprocessing
 //! and produce observable pixels, rather than only exercising the graph helper
 //! in isolation.
+#![cfg(feature = "classic-vello")]
 
 use netrender::scene::{Scene, SceneFilter, SceneLayer};
 use netrender::{ColorLoad, NetrenderOptions, boot, create_netrender_instance};

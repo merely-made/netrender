@@ -12,6 +12,7 @@
 //!   p11a_03_border_under_transform      — transformed border
 //!   p11a_04_inflated_aabb_for_tile_cache — strokes whose pen reaches
 //!     across a tile boundary aren't dropped by the AABB filter.
+#![cfg(feature = "classic-vello")]
 
 use netrender::{Scene, TileCache, boot, vello_tile_rasterizer::VelloTileRasterizer};
 use vello::peniko::Color;

@@ -19,6 +19,7 @@
 //!   p11c_02_blur_radius_extends_halo — verify that a larger
 //!     `blur_radius_px` produces visibly more spread than a small
 //!     one, exercising the multi-pass cascade in build_box_shadow_mask.
+#![cfg(feature = "classic-vello")]
 
 use netrender::{ColorLoad, NetrenderOptions, Scene, boot, create_netrender_instance};
 

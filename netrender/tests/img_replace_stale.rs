@@ -7,6 +7,7 @@
 //! IMG-GPU-REPLACE-STALE receipts: a new `peniko::Blob` under a continuously
 //! present `ImageKey` must draw its new pixels through the tile path and the
 //! retained-fragment path, rebuilding only the tiles / fragments that draw it.
+#![cfg(feature = "classic-vello")]
 
 use netrender::scene::{SceneFragment, Transform};
 use netrender::{

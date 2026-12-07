@@ -12,6 +12,7 @@
 //! `[2, 2]` must tile as 16×64, so a single tile in a 16×64 extent puts the
 //! band boundary at y≈32, NOT y≈16. (The pre-fix translator dropped scale and
 //! tiled at native size; the bug was invisible to the CPU-only pc2 tests.)
+#![cfg(feature = "classic-vello")]
 
 use netrender::scene::{ScenePattern, Transform};
 use netrender::{ImageData, Scene, SceneOp, boot, vello_rasterizer::scene_to_vello, NO_CLIP};

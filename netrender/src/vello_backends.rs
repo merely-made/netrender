@@ -54,7 +54,7 @@ impl VelloBackend {
     /// Whether this backend's adapter was included in the current build.
     pub const fn is_compiled(self) -> bool {
         match self {
-            Self::Classic => true,
+            Self::Classic => cfg!(feature = "classic-vello"),
             Self::Hybrid => cfg!(feature = "vello-hybrid"),
             Self::Cpu => cfg!(feature = "vello-cpu"),
             Self::WebGl2 => cfg!(all(target_arch = "wasm32", feature = "vello-webgl")),

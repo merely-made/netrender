@@ -18,6 +18,7 @@
 //!
 //! Content is opaque rects, deterministic under vello's area AA on one
 //! device — the same oracle choice pe4 and the p2 goldens made.
+#![cfg(feature = "classic-vello")]
 
 use std::sync::{Mutex, OnceLock};
 

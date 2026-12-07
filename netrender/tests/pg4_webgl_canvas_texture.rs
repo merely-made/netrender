@@ -10,6 +10,7 @@
 //! usage. That distinguishes the zero-copy external-texture overlay
 //! from vello's `register_texture` path, which copies registered
 //! textures into vello's image atlas at frame start.
+#![cfg(feature = "classic-vello")]
 
 use netrender::{
     ColorLoad, Compositor, CompositorSurface, ExternalTextureComposite, ExternalTexturePlacement,

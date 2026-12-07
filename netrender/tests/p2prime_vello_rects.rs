@@ -19,6 +19,7 @@
 //!   correctly offsets a rect's local-space coords.
 //! - `p2prime_03_clipped_rect` — `clip_rect` axis-aligned clip
 //!   correctly masks the painted region.
+#![cfg(feature = "classic-vello")]
 
 use netrender::{Scene, Transform, boot, vello_rasterizer::scene_to_vello};
 use vello::{AaConfig, AaSupport, RenderParams, Renderer, RendererOptions, peniko::Color};

@@ -18,6 +18,7 @@
 //! Oracle: a fresh `Renderer` per frame, which has no cross-frame cache state
 //! and so cannot exhibit either failure. Byte equality against that is the
 //! load-bearing assertion; the override count is the bounded-growth receipt.
+#![cfg(feature = "classic-vello")]
 
 use netrender::scene::{SceneClip, SceneFilter, SceneLayer};
 use netrender::{boot, create_netrender_instance, ColorLoad, NetrenderOptions, Renderer, Scene};

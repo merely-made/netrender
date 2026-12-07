@@ -40,6 +40,7 @@
 compile_error!(
     "netrender's `wgpu` without `classic-vello` is only for wasm32 browser artifacts; native hosts present through Classic Vello"
 );
+mod external_key;
 #[cfg(feature = "wgpu")]
 pub mod external_texture;
 #[cfg(feature = "wgpu")]
@@ -65,11 +66,11 @@ pub mod vello_rasterizer;
 pub mod vello_tile_rasterizer;
 
 pub use crate::hit_test::{HitOpKind, HitResult, hit_test, hit_test_topmost};
-#[cfg(feature = "wgpu")]
-pub use crate::external_texture::{
-    EXTERNAL_IMAGE_KEY_BASE, ExternalTextureComposite, ExternalTexturePlacement, SourceAlpha,
-    external_image_key,
+pub use crate::external_key::{
+    EXTERNAL_IMAGE_KEY_BASE, ExternalTexturePlacement, SourceAlpha, external_image_key,
 };
+#[cfg(feature = "wgpu")]
+pub use crate::external_texture::ExternalTextureComposite;
 pub use crate::registry::{FontRegistry, ImageRegistry};
 #[cfg(feature = "wgpu")]
 pub use crate::renderer::init::{NetrenderOptions, create_netrender_instance};

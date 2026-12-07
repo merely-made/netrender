@@ -23,6 +23,7 @@
 //! and no alpha blending takes place. Mid-tone alpha cases would
 //! diverge (linear-light blend vs sRGB-encoded blend) and are not
 //! covered here — those are Phase 7' / 9' work.
+#![cfg(feature = "classic-vello")]
 
 use std::path::{Path, PathBuf};
 

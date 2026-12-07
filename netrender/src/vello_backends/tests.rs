@@ -16,7 +16,7 @@ use crate::scene::Scene;
 
 #[test]
 fn capabilities_keep_one_contract_and_three_realizations() {
-    assert!(VelloBackend::Classic.is_compiled());
+    assert_eq!(VelloBackend::Classic.is_compiled(), cfg!(feature = "classic-vello"));
     assert_eq!(
         VelloBackend::Hybrid.is_compiled(),
         cfg!(feature = "vello-hybrid")

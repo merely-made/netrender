@@ -98,6 +98,14 @@ png = "0.17"
 netrender_text = { path = "../netrender_text" }
 
 [[example]]
+name = "demo_card_grid"
+required-features = ["classic-vello"]
+
+[[example]]
+name = "e1_damage_profile"
+required-features = ["classic-vello"]
+
+[[example]]
 name = "retained_scene_replay"
 required-features = ["serde"]
 

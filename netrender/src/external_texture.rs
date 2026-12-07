@@ -12,41 +12,9 @@
 //! `register_texture` path, this pass samples the producer texture
 //! directly; the source texture does not need `COPY_SRC` usage.
 
-/// How a producer texture's alpha is encoded, which selects the blend the
-/// composite uses over the target.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub enum SourceAlpha {
-    /// Color is **straight** (non-premultiplied): the composite multiplies RGB
-    /// by alpha at blend time (`ALPHA_BLENDING`). The default preserves legacy
-    /// callers and is appropriate for straight-alpha targets. Default WebGL
-    /// contexts are premultiplied and must pass [`Self::Premultiplied`].
-    #[default]
-    Straight,
-    /// Color is **premultiplied** (RGB already carries alpha): the composite
-    /// blends with `PREMULTIPLIED_ALPHA_BLENDING` and scales the whole tuple by
-    /// `opacity`. Use for accelerated webview output (WebView2 / CEF OSR /
-    /// WKWebView), whose composited surfaces are premultiplied.
-    Premultiplied,
-}
-
-/// Reserve the upper-quarter image-key range for host-owned, same-device
-/// producer images. Paint translators must derive an image key through this
-/// helper instead of placing the producer's local key directly in a Scene.
-/// Ordinary document image keys remain caller-owned and must not use this
-/// range.
-pub const EXTERNAL_IMAGE_KEY_BASE: u64 = 0xC000_0000_0000_0000;
-
-/// Stable Scene image key for a host producer key.
-///
-/// Producer keys occupy the lower 62 bits. Rejecting an out-of-range key is
-/// deliberate: masking would silently alias two live producers.
-pub fn external_image_key(producer_key: u64) -> u64 {
-    assert!(
-        producer_key < (1_u64 << 62),
-        "external producer key {producer_key:#x} exceeds the lower-62-bit namespace"
-    );
-    EXTERNAL_IMAGE_KEY_BASE | producer_key
-}
+pub use crate::external_key::{
+    EXTERNAL_IMAGE_KEY_BASE, ExternalTexturePlacement, SourceAlpha, external_image_key,
+};
 
 /// GPU-stage a sampled producer into a Vello-importable texture.
 ///
@@ -150,47 +118,6 @@ struct Out { @builtin(position) position: vec4<f32>, @location(0) uv: vec2<f32> 
 
 #[cfg(test)]
 mod tests;
-
-/// One external texture draw into a target view.
-#[derive(Debug, Clone, Copy)]
-pub struct ExternalTexturePlacement {
-    /// Destination rectangle in target pixel coordinates.
-    pub dest_rect: [f32; 4],
-    /// Source UV rectangle in normalized texture coordinates.
-    pub uv: [f32; 4],
-    /// Additional opacity applied while blending over the target.
-    pub opacity: f32,
-    /// How the source's alpha is encoded (selects the blend). Defaults to
-    /// [`SourceAlpha::Straight`] so existing call sites are unchanged.
-    pub alpha: SourceAlpha,
-}
-
-impl ExternalTexturePlacement {
-    pub fn new(dest_rect: [f32; 4]) -> Self {
-        Self {
-            dest_rect,
-            uv: [0.0, 0.0, 1.0, 1.0],
-            opacity: 1.0,
-            alpha: SourceAlpha::Straight,
-        }
-    }
-
-    pub fn with_uv(mut self, uv: [f32; 4]) -> Self {
-        self.uv = uv;
-        self
-    }
-
-    pub fn with_opacity(mut self, opacity: f32) -> Self {
-        self.opacity = opacity;
-        self
-    }
-
-    /// Set the source alpha convention (default [`SourceAlpha::Straight`]).
-    pub fn with_alpha(mut self, alpha: SourceAlpha) -> Self {
-        self.alpha = alpha;
-        self
-    }
-}
 
 /// One same-device external texture draw scheduled into a frame.
 pub struct ExternalTextureComposite<'a> {

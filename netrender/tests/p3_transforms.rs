@@ -24,6 +24,7 @@
 //! the original (batched-path-captured) oracle byte-exactly. Rotated
 //! and scaled cases were re-captured against the vello path during
 //! the cleanup commit.
+#![cfg(feature = "classic-vello")]
 
 use std::f32::consts::PI;
 use std::path::{Path, PathBuf};

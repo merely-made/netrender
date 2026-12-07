@@ -16,6 +16,7 @@
 //!    coexist with Path A cached entries and win on key collision.
 //! 5. Pure CPU; no GPU work involved (`scene_to_vello` returns a
 //!    fresh `vello::Scene` without rendering).
+#![cfg(feature = "classic-vello")]
 
 use std::sync::Arc;
 

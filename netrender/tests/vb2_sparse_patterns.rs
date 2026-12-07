@@ -7,6 +7,7 @@
 //! Independent VB2 pattern acceptance. CPU entry points never request a device.
 //! Synthetic pixels establish admitted pattern semantics, not consumer acceptance.
 #![cfg(any(feature = "vello-cpu", feature = "vello-hybrid"))]
+#![cfg(feature = "classic-vello")]
 
 use netrender::vello_backends::{SparseResourceLimits, SparseResourceStats, SparseSessionError};
 use netrender::{ImageData, NO_CLIP, Scene, SceneClip, SceneLayer, SceneOp, ScenePattern, Transform};

@@ -18,6 +18,7 @@
 //!   transparent border tinted with a chromatic color: tint must
 //!   only affect non-transparent pixels (SrcAtop), transparent
 //!   border stays transparent.
+#![cfg(feature = "classic-vello")]
 
 use netrender::{ImageData, Scene, boot, vello_rasterizer::scene_to_vello};
 use vello::{AaConfig, AaSupport, RenderParams, Renderer, RendererOptions, peniko::Color};

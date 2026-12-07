@@ -113,11 +113,11 @@ pub fn create_netrender_instance(
             "classic Vello is not compiled into this build".into(),
         ))
     }
-    #[cfg(not(not(feature = "classic-vello")))]
+    #[cfg(feature = "classic-vello")]
     create_classic_instance(handles, options)
 }
 
-#[cfg(not(not(feature = "classic-vello")))]
+#[cfg(feature = "classic-vello")]
 fn create_classic_instance(
     handles: WgpuHandles,
     options: NetrenderOptions,

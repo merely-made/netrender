@@ -20,6 +20,7 @@
 //!    half-and-half alpha pattern produces visible content only on
 //!    the opaque side of the mask — proves the DestIn pipeline
 //!    actually executes through to vello.
+#![cfg(feature = "classic-vello")]
 
 use netrender::scene::{Scene, SceneClip, SceneCompose, SceneLayer, SceneOp};
 use netrender::tile_cache::TileCache;

@@ -24,6 +24,7 @@
 //!   - far outside the clip rect (no coverage; transparent)
 //!   - just outside the rounded corner arc (no coverage)
 //!   - well inside the rect, away from the corner (full coverage)
+#![cfg(feature = "classic-vello")]
 
 use netrender::{ImageData, Scene, boot, vello_rasterizer::scene_to_vello};
 use vello::{AaConfig, AaSupport, RenderParams, Renderer, RendererOptions, peniko::Color};

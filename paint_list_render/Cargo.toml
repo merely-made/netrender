@@ -15,7 +15,7 @@ resource-bundle = ["netrender/serde", "dep:serde", "dep:serde_json", "dep:postca
 
 [dependencies]
 log.workspace = true
-netrender = { version = "0.3.0", path = "../netrender" }
+netrender = { version = "0.3.0", path = "../netrender", default-features = false }
 paint_list_api = { version = "0.2.0", path = "../paint_list_api" }
 serde = { workspace = true, optional = true }
 serde_json = { version = "1", optional = true }
@@ -24,6 +24,8 @@ sha2 = { version = "0.11", optional = true }
 skrifa = { workspace = true, optional = true }
 
 [dev-dependencies]
+# Tests and examples drive the Classic Renderer.
+netrender = { version = "0.3.0", path = "../netrender", features = ["classic-vello"] }
 serde.workspace = true
 # Corpus fixtures (tests/corpus/*.paintlist) are postcard-encoded
 # PaintEnvelopes. Same encoding netrender's A2 Scene capture uses.

@@ -31,6 +31,7 @@
 //! - `scaled_render_*` — GPU. Renders through the public
 //!   `Renderer::render_vello_scaled` entry and counts untouched pixels in the
 //!   readback, the same measurement the host capture makes.
+#![cfg(feature = "classic-vello")]
 
 use netrender::{ColorLoad, NetrenderOptions, Scene, boot, create_netrender_instance};
 

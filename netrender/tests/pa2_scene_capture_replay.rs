@@ -25,6 +25,7 @@
 //! build does not pull serde / postcard / serde_json.
 
 #![cfg(feature = "serde")]
+#![cfg(feature = "classic-vello")]
 
 use std::sync::Arc;
 use vello::peniko::Blob;

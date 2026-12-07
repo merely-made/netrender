@@ -12,6 +12,7 @@
 //!   p11b_03_filled_and_stroked   — diamond with green fill + black stroke
 //!   p11b_04_curved_path          — quadratic + cubic Bézier segments
 //!     produce smooth curves (sample points along the curve)
+#![cfg(feature = "classic-vello")]
 
 use netrender::{Scene, ScenePath, ScenePathStroke, SceneShape, boot, vello_rasterizer::scene_to_vello};
 use vello::{AaConfig, AaSupport, RenderParams, Renderer, RendererOptions, peniko::Color};

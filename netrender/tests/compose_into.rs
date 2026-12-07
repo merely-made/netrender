@@ -25,6 +25,7 @@
 //! shaped consumers can build a single `vello::Scene` per frame
 //! from N independent netrender consumers, with shared atlas slots,
 //! one render submit, no texture-sampling boundary between them.
+#![cfg(feature = "classic-vello")]
 
 use std::sync::Arc;
 
