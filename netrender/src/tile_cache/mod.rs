@@ -120,6 +120,7 @@ impl TileCache {
     /// so its ordinary dependency hash cannot observe that replacement. The
     /// owner uses this narrow reset before the next frame to make every tile
     /// rebuild against the new image identity.
+    #[cfg_attr(not(feature = "wgpu"), allow(dead_code))] // only the wgpu Renderer reads it
     pub(crate) fn clear(&mut self) {
         self.tiles.clear();
         self.frame_index = FrameIndex::default();
@@ -229,6 +230,7 @@ impl TileCache {
     /// Tiles of the frame most recently passed to [`Self::invalidate`] whose
     /// ops draw any of `keys` (image or pattern-tile ops). For callers that
     /// swap the pixels behind a key without changing the ops naming it.
+    #[cfg_attr(not(feature = "wgpu"), allow(dead_code))] // only the wgpu Renderer reads it
     pub(crate) fn tiles_drawing_images(
         &self,
         scene: &Scene,
@@ -252,6 +254,7 @@ impl TileCache {
     /// Ordered scene-op indices affecting `coord` in the frame most recently
     /// passed to [`Self::invalidate`]. The returned stream is the same one
     /// used to calculate the tile dependency hash.
+    #[cfg_attr(not(feature = "wgpu"), allow(dead_code))] // only the wgpu Renderer reads it
     pub(crate) fn op_indices(&self, coord: TileCoord) -> impl Iterator<Item = usize> + '_ {
         self.frame_index.op_indices(coord.0, coord.1)
     }

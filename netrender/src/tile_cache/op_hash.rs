@@ -24,6 +24,7 @@ use super::hash;
 /// Does NOT hash the resolved transform matrix — callers that need
 /// positional identity mix that in themselves via
 /// [`op_transform_id`], because the field hash carries only the id.
+#[cfg_attr(not(feature = "wgpu"), allow(dead_code))] // only the wgpu Renderer reads it
 pub(crate) fn hash_op_fields(h: &mut DefaultHasher, op: &SceneOp) {
     match op {
         SceneOp::Rect(r) => {
@@ -73,6 +74,7 @@ pub(crate) fn hash_op_fields(h: &mut DefaultHasher, op: &SceneOp) {
 
 /// The transform id `op` resolves through, or `None` for ops that
 /// carry none (`PopLayer`).
+#[cfg_attr(not(feature = "wgpu"), allow(dead_code))] // only the wgpu Renderer reads it
 pub(crate) fn op_transform_id(op: &SceneOp) -> Option<u32> {
     match op {
         SceneOp::Rect(r) => Some(r.transform_id),

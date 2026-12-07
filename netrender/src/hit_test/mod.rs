@@ -47,10 +47,10 @@
 //!    enough for "click this," but transparent overlays and
 //!    badges-over-thumbnails want the stack.
 
-use vello::kurbo::{Rect, RoundedRect, RoundedRectRadii, Shape};
+use peniko::kurbo::{Rect, RoundedRect, RoundedRectRadii, Shape};
 
 use crate::scene::{Scene, SceneClip, SceneOp, SHARP_CLIP};
-use crate::vello_rasterizer::build_bez_path;
+use crate::scene::path_geometry::build_bez_path;
 
 mod geometry;
 use geometry::{

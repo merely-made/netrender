@@ -51,14 +51,15 @@
 
 use std::{borrow::Cow, collections::HashMap};
 
-use vello::kurbo::{Affine, Rect, RoundedRect, RoundedRectRadii};
-use vello::peniko::{self, Color, Fill, ImageAlphaType, ImageData, ImageFormat};
+use peniko::kurbo::{Affine, Rect, RoundedRect, RoundedRectRadii};
+use peniko::{self, Color, Fill, ImageAlphaType, ImageData, ImageFormat};
 
 use crate::scene::{ImageKey, Scene, SceneOp, Transform};
 
 mod emit;
 mod emit_paint;
-pub(crate) use emit::{build_bez_path, emit_push_layer};
+pub(crate) use emit::emit_push_layer;
+pub(crate) use crate::scene::path_geometry::{build_bez_path, transform_to_affine};
 use emit::{emit_box_shadow, emit_glyph_run, emit_rect, emit_shape, emit_stroke};
 use emit_paint::{emit_gradient, emit_image, emit_pattern};
 /// Phase 2' / 5' scope: rects + images, with per-primitive transform
@@ -538,17 +539,6 @@ fn push_clip_layer(vscene: &mut vello::Scene, clip_rect: [f32; 4], radii: [f32; 
             &rect,
         );
     }
-}
-
-pub(crate) fn transform_to_affine(t: &Transform) -> Affine {
-    Affine::new([
-        t.m[0] as f64,
-        t.m[1] as f64,
-        t.m[4] as f64,
-        t.m[5] as f64,
-        t.m[12] as f64,
-        t.m[13] as f64,
-    ])
 }
 
 fn unpremultiply_color(c: [f32; 4]) -> Color {

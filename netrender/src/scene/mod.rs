@@ -29,6 +29,7 @@ mod debug;
 mod elements;
 mod fragment;
 mod geometry;
+pub(crate) mod path_geometry;
 
 pub use elements::*;
 pub use fragment::*;
@@ -100,12 +101,13 @@ pub struct Scene {
 /// `Scene::new` for the rationale.
 const SENTINEL_FONT_BLOB_ID: u64 = u64::MAX;
 
-fn sentinel_blob() -> vello::peniko::Blob<u8> {
+fn sentinel_blob() -> peniko::Blob<u8> {
     use std::sync::Arc;
     let arc: Arc<dyn AsRef<[u8]> + Send + Sync> = Arc::new(Vec::<u8>::new());
-    vello::peniko::Blob::from_raw_parts(arc, SENTINEL_FONT_BLOB_ID)
+    peniko::Blob::from_raw_parts(arc, SENTINEL_FONT_BLOB_ID)
 }
 
+#[cfg_attr(not(feature = "wgpu"), allow(dead_code))] // only the wgpu Renderer reads it
 pub(crate) fn is_sentinel_font(font: &FontBlob) -> bool {
     font.index == 0 && font.data.id() == SENTINEL_FONT_BLOB_ID && font.data.as_ref().is_empty()
 }
@@ -153,7 +155,7 @@ mod clip_rect_serde {
 mod blob_serde {
     use serde::{Deserialize, Deserializer, Serialize, Serializer};
     use std::sync::Arc;
-    use vello::peniko::Blob;
+    use peniko::Blob;
 
     pub fn serialize<S: Serializer>(blob: &Blob<u8>, ser: S) -> Result<S::Ok, S::Error> {
         let bytes: &[u8] = blob.data();
@@ -253,7 +255,7 @@ mod serialize_cost {
     /// are reproducible across runs.
     fn page_band(runs: usize, glyphs_per_run: usize, font_bytes: usize, images: usize) -> Scene {
         let mut s = Scene::new(1200, 1600);
-        let blob = vello::peniko::Blob::new(Arc::new(vec![0xABu8; font_bytes]));
+        let blob = peniko::Blob::new(Arc::new(vec![0xABu8; font_bytes]));
         let font = s.push_font(FontBlob {
             data: blob,
             index: 0,

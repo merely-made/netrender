@@ -29,7 +29,7 @@ impl Renderer {
         blur_radius_px: f32,
         mirrored: bool,
     ) -> wgpu::Texture {
-        #[cfg(feature = "without-classic-vello")]
+        #[cfg(not(feature = "classic-vello"))]
         let () = match self.unavailable {};
         use crate::filter::{blur_pass_callback, make_bilinear_sampler};
         use netrender_device::render_graph::{
@@ -169,7 +169,7 @@ impl Renderer {
     /// `Rgba8Unorm` texture), returning a fresh texture of the same extent via
     /// a single `cs_color_matrix` pass.
     fn build_color_matrix_image(&self, input: wgpu::Texture, matrix: [f32; 20]) -> wgpu::Texture {
-        #[cfg(feature = "without-classic-vello")]
+        #[cfg(not(feature = "classic-vello"))]
         let () = match self.unavailable {};
         use crate::filter::{color_matrix_callback, make_bilinear_sampler};
         use netrender_device::render_graph::{ImageLoad, ImageUse, RenderGraph, TransientImageDesc};
@@ -219,7 +219,7 @@ impl Renderer {
         input: wgpu::Texture,
         filters: &[crate::scene::SceneFilter],
     ) -> wgpu::Texture {
-        #[cfg(feature = "without-classic-vello")]
+        #[cfg(not(feature = "classic-vello"))]
         let () = match self.unavailable {};
         use crate::scene::SceneFilter;
         let mut tex = input;
@@ -247,7 +247,7 @@ impl Renderer {
         backdrop_keys: &[ImageKey],
         used: &mut Vec<ImageKey>,
     ) -> Result<Scene, crate::VelloError> {
-        #[cfg(feature = "without-classic-vello")]
+        #[cfg(not(feature = "classic-vello"))]
         let () = match self.unavailable {};
         use crate::scene::{SceneClip, SceneFilter, SceneImage, SceneOp, NO_CLIP, SHARP_CLIP};
 

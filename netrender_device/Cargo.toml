@@ -9,7 +9,10 @@ description = "wgpu-native device foundation for netrender: shared device owners
 edition = "2021"
 
 [features]
-default = []
+# The GPU device foundation. Off, only the plain shared types in `types`
+# compile, for CPU-only consumers of netrender's scene vocabulary.
+default = ["wgpu"]
+wgpu = ["dep:wgpu", "dep:pollster"]
 # Roadmap A2 — Scene capture / replay support. Adds serde derives to
 # the netrender_device types embedded in `netrender::scene::Scene`
 # (`SurfaceKey`, `GradientKind`). Pulled in transitively by
@@ -18,7 +21,7 @@ serde = ["dep:serde"]
 
 [dependencies]
 log.workspace = true
-wgpu = { workspace = true, features = ["std", "parking_lot", "wgsl"] }
+wgpu = { workspace = true, features = ["std", "parking_lot", "wgsl"], optional = true }
 serde = { workspace = true, optional = true }
 
 # Backend features are per-target: native gets the platform backends,
@@ -26,11 +29,11 @@ serde = { workspace = true, optional = true }
 # their pollster dep) are native-only; wasm consumers drive `boot_async`
 # from a browser executor.
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
-wgpu = { workspace = true, features = ["dx12", "metal", "vulkan"] }
-pollster = "1.0"
+wgpu = { workspace = true, features = ["dx12", "metal", "vulkan"], optional = true }
+pollster = { version = "1.0", optional = true }
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
-wgpu = { workspace = true, features = ["webgpu"] }
+wgpu = { workspace = true, features = ["webgpu"], optional = true }
 web-time = "1"
 
 [lints]

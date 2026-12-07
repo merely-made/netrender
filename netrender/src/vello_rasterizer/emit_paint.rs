@@ -9,8 +9,8 @@
 
 use std::borrow::Cow;
 
-use vello::kurbo::{Affine, Point, Rect};
-use vello::peniko::{
+use peniko::kurbo::{Affine, Point, Rect};
+use peniko::{
     self, BlendMode, Color, ColorStop, Compose, Extend, Fill, Gradient, ImageBrush, ImageData,
     ImageFormat, ImageQuality, Mix,
 };

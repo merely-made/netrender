@@ -63,6 +63,7 @@ impl Default for SceneFragment {
 
 impl SceneFragment {
     /// Shared retained-fragment admission rule for Classic and Sparse.
+    #[cfg_attr(not(feature = "wgpu"), allow(dead_code))] // only the wgpu Renderer reads it
     pub(crate) fn has_nested_retained_placement(&self) -> bool {
         self.ops.iter().any(|op| matches!(op, SceneOp::Fragment(_)))
     }

@@ -266,6 +266,7 @@ impl FrameIndex {
     /// Op indices affecting one tile, merged with global scope ops in
     /// painter order. Out-of-grid coordinates still receive global ops,
     /// matching the conservative dependency-hash behavior.
+    #[cfg_attr(not(feature = "wgpu"), allow(dead_code))] // only the wgpu Renderer reads it
     pub(super) fn op_indices(&self, col: i32, row: i32) -> impl Iterator<Item = usize> + '_ {
         self.merged_entries(col, row)
             .map(|(index, _)| index as usize)

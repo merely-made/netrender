@@ -7,15 +7,15 @@
 //! Geometry op emitters: rects, glyph runs, paths/shapes, strokes, and layer
 //! pushes (plus their stroke-style / path helpers). See [`super`].
 
-use vello::kurbo::{BezPath, Cap, Join, Point, Rect, RoundedRect, RoundedRectRadii, Stroke};
-use vello::peniko::{self, Fill, FontData};
+use peniko::kurbo::{Cap, Join, Point, Rect, RoundedRect, RoundedRectRadii, Stroke};
+use peniko::{self, Fill, FontData};
 
 use crate::scene::{
-    FontBlob, NO_CLIP, PathOp, SceneBlendMode, SceneBoxShadow, SceneClip, SceneGlyphRun, SceneLayer, SceneRect,
+    FontBlob, NO_CLIP, SceneBlendMode, SceneBoxShadow, SceneClip, SceneGlyphRun, SceneLayer, SceneRect,
     SceneShape, SceneStroke, SceneStrokeCap, SceneStrokeJoin, Transform,
 };
 
-use super::{push_clip_layer, transform_to_affine, unpremultiply_color};
+use super::{build_bez_path, push_clip_layer, transform_to_affine, unpremultiply_color};
 /// Map a netrender [`SceneStrokeCap`] to a kurbo [`Cap`].
 fn map_stroke_cap(c: SceneStrokeCap) -> Cap {
     match c {
@@ -280,27 +280,6 @@ fn compute_normalized_coords(
         .iter()
         .map(|c| c.to_bits())
         .collect()
-}
-
-pub(crate) fn build_bez_path(path: &crate::scene::ScenePath) -> BezPath {
-    let mut bp = BezPath::new();
-    for op in &path.ops {
-        match *op {
-            PathOp::MoveTo(x, y) => bp.move_to(Point::new(x as f64, y as f64)),
-            PathOp::LineTo(x, y) => bp.line_to(Point::new(x as f64, y as f64)),
-            PathOp::QuadTo(cx, cy, x, y) => bp.quad_to(
-                Point::new(cx as f64, cy as f64),
-                Point::new(x as f64, y as f64),
-            ),
-            PathOp::CubicTo(c1x, c1y, c2x, c2y, x, y) => bp.curve_to(
-                Point::new(c1x as f64, c1y as f64),
-                Point::new(c2x as f64, c2y as f64),
-                Point::new(x as f64, y as f64),
-            ),
-            PathOp::Close => bp.close_path(),
-        }
-    }
-    bp
 }
 
 pub(super) fn emit_box_shadow(

@@ -105,7 +105,7 @@ fn rg3a_receipt_has_stable_opaque_boundary_fields() {
         &scene(),
         MASTER_FORMAT,
         &mut compositor,
-        vello::peniko::Color::BLACK,
+        peniko::Color::BLACK,
         &input,
     );
 
@@ -159,7 +159,7 @@ fn rg3a_boundary_zero_matches_legacy_final_master() {
         &scene(),
         MASTER_FORMAT,
         &mut candidate_compositor,
-        vello::peniko::Color::BLACK,
+        peniko::Color::BLACK,
         &input,
     );
     let candidate_master = candidate_compositor
@@ -176,7 +176,7 @@ fn rg3a_boundary_zero_matches_legacy_final_master() {
         &scene(),
         MASTER_FORMAT,
         &mut legacy_compositor,
-        vello::peniko::Color::BLACK,
+        peniko::Color::BLACK,
         &[ExternalTextureComposite::new(&legacy_tenant_view, placement).with_scene_op_boundary(0)],
     );
     let legacy_master = legacy_compositor.master.take().expect("legacy master");

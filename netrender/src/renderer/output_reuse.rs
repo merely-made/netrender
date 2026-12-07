@@ -14,11 +14,11 @@ impl Renderer {
     /// target parameters and device/context lifetime. It does not qualify a
     /// raster, and dirty-tile counts are not an equality witness.
     pub fn vello_output_reuse_allowed(&self) -> bool {
-        #[cfg(feature = "without-classic-vello")]
+        #[cfg(not(feature = "classic-vello"))]
         {
             false
         }
-        #[cfg(not(feature = "without-classic-vello"))]
+        #[cfg(not(not(feature = "classic-vello")))]
         {
             self.tile_cache.is_some()
                 && self
@@ -30,7 +30,7 @@ impl Renderer {
     }
 }
 
-#[cfg(all(test, not(feature = "without-classic-vello")))]
+#[cfg(all(test, not(not(feature = "classic-vello"))))]
 mod tests {
     use crate::{NetrenderOptions, boot, create_netrender_instance};
 

@@ -31,39 +31,49 @@
 // Without classic Vello every Renderer method diverges at its first
 // statement; the remaining bodies are deliberately unreachable.
 #![cfg_attr(
-    feature = "without-classic-vello",
+    all(feature = "wgpu", not(feature = "classic-vello")),
     allow(unreachable_code, unused_variables, unused_mut, unused_imports, dead_code)
 )]
 // The opt-out exists only for final browser artifacts. A native graph that
 // unified it in would silently lose its only renderer.
-#[cfg(all(feature = "without-classic-vello", not(target_arch = "wasm32")))]
+#[cfg(all(feature = "wgpu", not(feature = "classic-vello"), not(target_arch = "wasm32")))]
 compile_error!(
-    "netrender's `without-classic-vello` is only for wasm32 browser artifacts; native hosts present through Classic Vello"
+    "netrender's `wgpu` without `classic-vello` is only for wasm32 browser artifacts; native hosts present through Classic Vello"
 );
+#[cfg(feature = "wgpu")]
 pub mod external_texture;
+#[cfg(feature = "wgpu")]
 mod filter;
 pub mod hit_test;
 pub mod interpolate;
 pub mod profiling;
+#[cfg(feature = "wgpu")]
 pub use renderer::{ClassicQualityObservation, DiagnosticWorkSpan, GpuReport, GpuStatus};
 pub mod registry;
-#[cfg(test)]
+#[cfg(all(test, feature = "wgpu"))]
 mod render_graph_tests;
+#[cfg(feature = "wgpu")]
 mod renderer;
+#[cfg(feature = "wgpu")]
 pub use renderer::{ExternalImagePromotion, ExternalImagePromotionError};
 pub mod scene;
 pub mod tile_cache;
 pub mod vello_backends;
+#[cfg(feature = "wgpu")]
 pub mod vello_rasterizer;
+#[cfg(feature = "wgpu")]
 pub mod vello_tile_rasterizer;
 
 pub use crate::hit_test::{HitOpKind, HitResult, hit_test, hit_test_topmost};
+#[cfg(feature = "wgpu")]
 pub use crate::external_texture::{
     EXTERNAL_IMAGE_KEY_BASE, ExternalTextureComposite, ExternalTexturePlacement, SourceAlpha,
     external_image_key,
 };
 pub use crate::registry::{FontRegistry, ImageRegistry};
+#[cfg(feature = "wgpu")]
 pub use crate::renderer::init::{NetrenderOptions, create_netrender_instance};
+#[cfg(feature = "wgpu")]
 pub use crate::renderer::{
     ColorLoad, OpaqueTenantInput, OpaqueTenantMetadata, OpaqueTenantReceipt, Renderer,
     RendererError, RetainedFragmentError,
@@ -73,8 +83,9 @@ pub use crate::renderer::{
 // directly need access to the `Blob` type. Re-export the peniko
 // surface so they don't have to add a separate vello dep just to
 // build a font handle.
-pub use vello::peniko;
+pub use ::peniko;
 /// Typed Classic provider errors, including deferred quality/readback failures.
+#[cfg(feature = "wgpu")]
 pub use vello::Error as VelloError;
 pub use crate::scene::{
     CompositorSurface, FontBlob, FontId, Glyph, GradientKind, GradientStop, ImageData, ImageKey,
@@ -90,8 +101,9 @@ pub use crate::tile_cache::{TileCache, TileCoord};
 // `Compositor`/`LayerPresent`/`PresentedFrame` are the path-(b′)
 // trait surface; consumers (genet, etc.) implement `Compositor`
 // for native-compositor handoff.
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(all(feature = "wgpu", not(target_arch = "wasm32")))]
 pub use netrender_device::{boot, boot_on, boot_shared, boot_with};
+#[cfg(feature = "wgpu")]
 pub use netrender_device::{
     BrushBlurPipeline, ClipRectanglePipeline, Compositor, LayerPresent, PresentedFrame,
     REQUIRED_FEATURES, REQUIRED_INTER_STAGE_VARIABLES, TenantNeeds, WgpuDevice, WgpuHandles,

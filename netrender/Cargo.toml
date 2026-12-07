@@ -9,7 +9,17 @@ description = "wgpu-native scene renderer: a retained Scene of paint ops rasteri
 edition = "2021"
 
 [features]
-default = []
+# The GPU tier and the shipping Classic renderer. Both are additive: with
+# neither, the scene vocabulary and the sparse CPU renderer still build,
+# for workers and other device-free consumers.
+default = ["wgpu", "classic-vello"]
+# The wgpu device, Renderer shell, tile cache, filters and external textures.
+# The vello crate comes with it because Renderer signatures name its types;
+# without `classic-vello` its rasterizer code is not linked.
+wgpu = ["dep:wgpu", "dep:vello", "netrender_device/wgpu"]
+# Classic Vello rasterization. A native build with `wgpu` must have it:
+# Renderer presents through Classic everywhere but wasm32 browser artifacts.
+classic-vello = ["wgpu"]
 # Roadmap A2 — Scene capture / replay support. Adds serde derives to
 # Scene types and exposes `Scene::snapshot_postcard` /
 # `replay_postcard` (small/fast binary fixtures) and
@@ -19,7 +29,7 @@ serde = [
     "dep:serde",
     "dep:serde_json",
     "dep:postcard",
-    "dep:peniko",
+    "peniko/serde",
     "netrender_device/serde",
 ]
 # Roadmap R9-canary — opt-in test that asserts vello's GPU compute
@@ -34,17 +44,12 @@ linear-light-canary = []
 # Classic remains the shipping renderer; these features admit only
 # scene operations whose sparse-strips behavior is explicit.
 vello-cpu = ["dep:vello_cpu", "dep:vello_sparse_common", "dep:vello_sparse_text"]
-vello-hybrid = ["dep:vello_hybrid", "dep:vello_sparse_common", "dep:vello_sparse_text"]
+vello-hybrid = ["wgpu", "dep:vello_hybrid", "dep:vello_sparse_common", "dep:vello_sparse_text"]
 # Current upstream renderer name; vello-hybrid remains a compatibility alias.
 vello-gpu = ["vello-hybrid"]
 # Direct browser WebGL2; it shares the sparse provider and outline text types.
 vello-webgl = ["dep:vello_hybrid", "vello_hybrid/webgl", "dep:vello_sparse_common", "dep:vello_sparse_text", "dep:web-sys", "dep:wasm-bindgen"]
 vello-all = ["vello-cpu", "vello-gpu"]
-# Subtractive and meant only for a final browser artifact that presents
-# without Classic (direct WebGL2): Renderer cannot be constructed, every
-# Renderer method is statically unreachable, and Classic Vello's code and
-# shaders are not linked. Types, errors, scenes and sparse backends remain.
-without-classic-vello = []
 
 [dependencies]
 log.workspace = true
@@ -52,9 +57,9 @@ log.workspace = true
 # load-bearing per-frame render op; the consuming app (e.g. meerkat) installs
 # the subscriber and chooses the level. netrender never depends on the app.
 tracing = "0.1"
-wgpu = { workspace = true, features = ["std", "parking_lot", "wgsl"] }
-netrender_device = { version = "0.2.0", path = "../netrender_device" }
-vello = { workspace = true, features = ["wgpu", "bump_estimate"] }
+wgpu = { workspace = true, features = ["std", "parking_lot", "wgsl"], optional = true }
+netrender_device = { version = "0.2.0", path = "../netrender_device", default-features = false }
+vello = { workspace = true, features = ["wgpu", "bump_estimate"], optional = true }
 vello_cpu = { workspace = true, features = ["std", "u8_pipeline", "text"], optional = true }
 vello_hybrid = { workspace = true, features = ["std", "wgpu", "text", "all_shader_features"], optional = true }
 vello_sparse_common = { workspace = true, features = ["std"], optional = true }
@@ -69,7 +74,7 @@ skrifa.workspace = true
 # `serde` feature is on. Vello pulls peniko transitively but does not forward
 # its serde feature; we re-import the same version with `serde` enabled so
 # `peniko::Blob` round-trips through our custom (de)serializer.
-peniko = { workspace = true, features = ["serde"], optional = true }
+peniko.workspace = true
 serde = { workspace = true, optional = true }
 serde_json = { version = "1", optional = true }
 postcard = { version = "1", features = ["alloc"], optional = true }
@@ -77,10 +82,10 @@ postcard = { version = "1", features = ["alloc"], optional = true }
 # Backend features are per-target (mirrors netrender_device): native
 # gets the platform backends, wasm32 gets the WebGPU backend.
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
-wgpu = { workspace = true, features = ["dx12", "metal", "vulkan"] }
+wgpu = { workspace = true, features = ["dx12", "metal", "vulkan"], optional = true }
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
-wgpu = { workspace = true, features = ["webgpu"] }
+wgpu = { workspace = true, features = ["webgpu"], optional = true }
 # std::time::Instant panics on wasm32-unknown-unknown; web-time is the
 # drop-in replacement backed by performance.now(). Used by the frame
 # profiling spans and the per-frame render diagnostic.

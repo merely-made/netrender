@@ -36,7 +36,7 @@ impl Renderer {
         netrender_device::render_graph::ExecutionPlan,
         netrender_device::render_graph::ImageNode,
     ) {
-        #[cfg(feature = "without-classic-vello")]
+        #[cfg(not(feature = "classic-vello"))]
         let () = match self.unavailable {};
         use crate::filter::{blur_pass_callback, clip_rectangle_callback, make_bilinear_sampler};
         use netrender_device::render_graph::{ImageLoad, ImageUse, RenderGraph, TransientImageDesc};
@@ -172,7 +172,7 @@ impl Renderer {
         wgpu::Texture,
         netrender_device::render_graph::ExecutionReport,
     ) {
-        #[cfg(feature = "without-classic-vello")]
+        #[cfg(not(feature = "classic-vello"))]
         let () = match self.unavailable {};
         let device = self.wgpu_device.core.device.clone();
         let queue = self.wgpu_device.core.queue.clone();
@@ -231,7 +231,7 @@ impl Renderer {
         blur_radius_px: f32,
         invert: bool,
     ) {
-        #[cfg(feature = "without-classic-vello")]
+        #[cfg(not(feature = "classic-vello"))]
         let () = match self.unavailable {};
         let (plan, output) =
             self.build_box_shadow_plan(dim, bounds, corner_radius, blur_radius_px, invert);
@@ -284,7 +284,7 @@ impl Renderer {
         rast: &mut crate::vello_tile_rasterizer::VelloTileRasterizer,
         tc: &mut TileCache,
     ) -> Result<Option<Scene>, crate::VelloError> {
-        #[cfg(feature = "without-classic-vello")]
+        #[cfg(not(feature = "classic-vello"))]
         let () = match self.unavailable {};
         if !has_backdrop_filter(scene) && !has_element_filter(scene) {
             // A page that stopped filtering must not keep the textures alive.
@@ -322,7 +322,7 @@ impl Renderer {
         texture: wgpu::Texture,
         used: &mut Vec<ImageKey>,
     ) {
-        #[cfg(feature = "without-classic-vello")]
+        #[cfg(not(feature = "classic-vello"))]
         let () = match self.unavailable {};
         used.push(key);
         let mut slots = self
@@ -333,7 +333,7 @@ impl Renderer {
         let identity_changed = rast.register_or_refresh_texture_with_alpha(
             key,
             texture,
-            vello::peniko::ImageAlphaType::AlphaPremultiplied,
+            peniko::ImageAlphaType::AlphaPremultiplied,
         );
         if known && identity_changed {
             // Only a slot already live in the prior frame can have stale
@@ -352,7 +352,7 @@ impl Renderer {
         rast: &mut crate::vello_tile_rasterizer::VelloTileRasterizer,
         used: &[ImageKey],
     ) {
-        #[cfg(feature = "without-classic-vello")]
+        #[cfg(not(feature = "classic-vello"))]
         let () = match self.unavailable {};
         let mut slots = self
             .filter_image_slots
@@ -390,7 +390,7 @@ impl Renderer {
         tc: &mut TileCache,
         used: &mut Vec<ImageKey>,
     ) -> Result<Scene, crate::VelloError> {
-        #[cfg(feature = "without-classic-vello")]
+        #[cfg(not(feature = "classic-vello"))]
         let () = match self.unavailable {};
         use crate::scene::{SceneClip, SceneFilter, SceneImage, SceneOp, NO_CLIP, SHARP_CLIP};
 
@@ -538,7 +538,7 @@ impl Renderer {
         tc: &TileCache,
         scene: &Scene,
     ) -> Result<wgpu::Texture, crate::VelloError> {
-        #[cfg(feature = "without-classic-vello")]
+        #[cfg(not(feature = "classic-vello"))]
         let () = match self.unavailable {};
         let device = &self.wgpu_device.core.device;
         let texture = device.create_texture(&wgpu::TextureDescriptor {
@@ -558,7 +558,7 @@ impl Renderer {
             view_formats: &[],
         });
         let view = texture.create_view(&Default::default());
-        let transparent = vello::peniko::Color::new([0.0, 0.0, 0.0, 0.0]);
+        let transparent = peniko::Color::new([0.0, 0.0, 0.0, 0.0]);
         // Prefix/content renders are independent offscreen pictures. Sharing
         // the retained frame cache here can report zero dirty tiles while the
         // scratch scene store is empty, yielding a transparent filter input.

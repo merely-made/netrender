@@ -150,7 +150,7 @@ pub struct ImageData {
     /// [`ImageData::from_bytes`] for the common
     /// "I have a `Vec<u8>`" construction path.
     #[cfg_attr(feature = "serde", serde(with = "super::blob_serde"))]
-    pub data: vello::peniko::Blob<u8>,
+    pub data: peniko::Blob<u8>,
 }
 
 impl ImageData {
@@ -163,7 +163,7 @@ impl ImageData {
         Self {
             width,
             height,
-            data: vello::peniko::Blob::new(std::sync::Arc::new(bytes)),
+            data: peniko::Blob::new(std::sync::Arc::new(bytes)),
         }
     }
 
@@ -171,7 +171,7 @@ impl ImageData {
     /// Cloning a `Blob` is an `Arc` bump that preserves the id, so
     /// two `ImageData`s constructed from clones of the same blob
     /// dedup at the vello atlas level.
-    pub fn from_blob(width: u32, height: u32, data: vello::peniko::Blob<u8>) -> Self {
+    pub fn from_blob(width: u32, height: u32, data: peniko::Blob<u8>) -> Self {
         Self {
             width,
             height,

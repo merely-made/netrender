@@ -20,7 +20,7 @@ fn tiled_long_text_only_encodes_glyphs_near_each_tile() {
     .to_u32();
     let mut scene = Scene::new(1024, 64);
     let font = scene.push_font(FontBlob {
-        data: vello::peniko::Blob::new(std::sync::Arc::new(
+        data: peniko::Blob::new(std::sync::Arc::new(
             include_bytes!("../../tests/fixtures/vb3_fonts/Inter.var.subset.ttf").to_vec(),
         )),
         index: 0,
@@ -60,7 +60,7 @@ fn tile_keeps_all_glyphs_when_font_bounds_are_unavailable() {
     use crate::scene::{FontBlob, Glyph};
     let mut scene = Scene::new(1024, 64);
     let font = scene.push_font(FontBlob {
-        data: vello::peniko::Blob::new(std::sync::Arc::new(
+        data: peniko::Blob::new(std::sync::Arc::new(
             include_bytes!("../../tests/fixtures/vb3_fonts/Inter.var.subset.ttf").to_vec(),
         )),
         index: 0,
@@ -156,7 +156,7 @@ fn tile_keeps_outline_when_glyph_header_understates_ink() {
     assert!(actual_bounds.x_min > 24.0);
     let mut scene = Scene::new(512, 704);
     let font = scene.push_font(FontBlob {
-        data: vello::peniko::Blob::new(std::sync::Arc::new(bytes)),
+        data: peniko::Blob::new(std::sync::Arc::new(bytes)),
         index: 0,
     });
     scene.push_glyph_run(
@@ -200,7 +200,7 @@ fn glyph_culling_preserves_pixels_with_identical_tile_clips() {
     let glyph = font.charmap().map('a' as u32).unwrap().to_u32();
     let mut scene = Scene::new(256, 256);
     let id = scene.push_font(FontBlob {
-        data: vello::peniko::Blob::new(std::sync::Arc::new(bytes.to_vec())),
+        data: peniko::Blob::new(std::sync::Arc::new(bytes.to_vec())),
         index: 0,
     });
     for y in [64.0, 128.0, 192.0] {
@@ -337,7 +337,7 @@ fn unknown_font_bounds_keep_run_in_all_tiles() {
     use crate::scene::{FontBlob, Glyph};
     let mut scene = Scene::new(1024, 64);
     let font = scene.push_font(FontBlob {
-        data: vello::peniko::Blob::new(std::sync::Arc::new(vec![1, 2, 3])),
+        data: peniko::Blob::new(std::sync::Arc::new(vec![1, 2, 3])),
         index: 0,
     });
     scene.push_glyph_run(

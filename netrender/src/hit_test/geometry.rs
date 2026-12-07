@@ -8,12 +8,12 @@
 //! classification, per-op AABB / path containment, per-glyph hit metrics, and
 //! world->local point mapping.
 
-use vello::kurbo::{Affine, Point, Shape};
+use peniko::kurbo::{Affine, Point, Shape};
 
 use crate::scene::{
     NO_CLIP, Scene, SceneGradient, SceneImage, SceneOp, SceneRect, SceneShape, SceneStroke,
 };
-use crate::vello_rasterizer::{build_bez_path, transform_to_affine};
+use crate::scene::path_geometry::{build_bez_path, transform_to_affine};
 
 use super::HitOpKind;
 

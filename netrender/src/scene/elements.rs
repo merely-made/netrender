@@ -27,7 +27,7 @@ pub struct FontBlob {
     /// blob's id is the cross-frame identity vello uses to dedup
     /// font uploads.
     #[cfg_attr(feature = "serde", serde(with = "super::blob_serde"))]
-    pub data: vello::peniko::Blob<u8>,
+    pub data: peniko::Blob<u8>,
     /// Index within the collection. `0` for single-font files.
     pub index: u32,
 }

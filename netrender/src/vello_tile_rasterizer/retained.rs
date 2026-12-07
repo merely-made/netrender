@@ -38,8 +38,8 @@ use std::collections::hash_map::DefaultHasher;
 use std::collections::HashMap;
 use std::hash::Hasher;
 
-use vello::kurbo::{Affine, Rect};
-use vello::peniko::{Fill, Mix};
+use peniko::kurbo::{Affine, Rect};
+use peniko::{Fill, Mix};
 
 use crate::scene::{FragmentId, ImageKey, Scene, SceneFragment, SceneOp, Transform};
 use crate::tile_cache::op_hash;
@@ -238,8 +238,8 @@ impl<'a> Run<'a> {
     fn flush_into(
         &mut self,
         master: &mut vello::Scene,
-        cached_images: &HashMap<u64, vello::peniko::ImageData>,
-        overrides: &HashMap<u64, vello::peniko::ImageData>,
+        cached_images: &HashMap<u64, peniko::ImageData>,
+        overrides: &HashMap<u64, peniko::ImageData>,
     ) {
         if self.is_empty {
             return;

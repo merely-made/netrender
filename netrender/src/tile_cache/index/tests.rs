@@ -10,7 +10,7 @@ use crate::scene::{
     SceneStrokeCap, SceneStrokeJoin, Transform, NO_CLIP, SHARP_CLIP,
 };
 use std::sync::Arc;
-use vello::peniko::Blob;
+use peniko::Blob;
 
 const TILE: u32 = 64;
 const DIM: u32 = 256;

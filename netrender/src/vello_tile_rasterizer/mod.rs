@@ -411,7 +411,7 @@ impl VelloTileRasterizer {
         self.register_or_refresh_texture_with_alpha(
             key,
             texture,
-            vello::peniko::ImageAlphaType::Alpha,
+            peniko::ImageAlphaType::Alpha,
         )
     }
 
@@ -419,7 +419,7 @@ impl VelloTileRasterizer {
         &mut self,
         key: ImageKey,
         texture: wgpu::Texture,
-        alpha_type: vello::peniko::ImageAlphaType,
+        alpha_type: peniko::ImageAlphaType,
     ) -> bool {
         if self
             .image_overrides
@@ -626,7 +626,7 @@ impl VelloTileRasterizer {
         // physical target size. At 1.0 the master renders directly.
         let mut scaled_master = if (scale - 1.0).abs() >= 1e-3 {
             let mut s = vello::Scene::new();
-            s.append(&master, Some(vello::kurbo::Affine::scale(scale as f64)));
+            s.append(&master, Some(peniko::kurbo::Affine::scale(scale as f64)));
             Some(s)
         } else {
             None

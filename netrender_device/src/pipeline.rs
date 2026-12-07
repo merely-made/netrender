@@ -12,23 +12,6 @@
 //! factories were retired alongside netrender's batched WGSL
 //! rasterizer; vello is the sole rasterizer on main now.
 
-/// Analytic gradient kind, used by `netrender::SceneGradient` and the
-/// vello rasterizer's gradient translator. The numeric values are
-/// preserved for any future ABI that might re-introduce a WGSL
-/// gradient pipeline; do not renumber.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
-pub enum GradientKind {
-    Linear = 0,
-    Radial = 1,
-    Conic = 2,
-}
-
-impl GradientKind {
-    pub fn as_u32(self) -> u32 {
-        self as u32
-    }
-}
 
 /// Phase 9A rounded-rect clip-mask pipeline. Renders a fullscreen
 /// quad outputting `Rgba8Unorm` (or any single-color target) coverage

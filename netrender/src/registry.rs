@@ -205,7 +205,7 @@ mod tests {
     use super::*;
     use crate::scene::{ImageData, Scene};
     use std::sync::Arc;
-    use vello::peniko::Blob;
+    use peniko::Blob;
 
     fn dummy_font(payload: u8) -> FontBlob {
         FontBlob {
