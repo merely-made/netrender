@@ -452,6 +452,13 @@ pub fn scene_to_vello_hybrid(
     Ok(context)
 }
 
+#[cfg(any(
+    feature = "vello-cpu",
+    feature = "vello-hybrid",
+    feature = "vello-webgl"
+))]
+pub mod surface;
+
 #[cfg(test)]
 mod tests;
 
