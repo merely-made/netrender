@@ -23,7 +23,7 @@ use std::sync::Arc;
 use netrender::{FontRegistry, Scene};
 use netrender_text::{push_layout, push_layout_with_inline_boxes, InlineBoxPlacement};
 use netrender_text::parley::{
-    self, Alignment, AlignmentOptions, FontContext, FontFamily, InlineBox, InlineBoxKind, Layout,
+    self, Alignment, AlignmentOptions, FontContext, FontFamily, InlineBox, Layout,
     LayoutContext, StyleProperty,
 };
 
@@ -78,7 +78,6 @@ fn shape_with_boxes(text: &str, boxes: &[(usize, u64, f32, f32)]) -> Option<Layo
     for (idx, id, width, height) in &boxes {
         builder.push_inline_box(InlineBox {
             id: *id,
-            kind: InlineBoxKind::InFlow,
             index: *idx,
             width: *width,
             height: *height,
