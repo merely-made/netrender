@@ -8,10 +8,12 @@
 //! target across batches, as a 2D canvas does. A `Scene` describes a whole
 //! frame; a `SurfaceBatch` describes what to add to pixels already there.
 //!
-//! Batches are device-space and backend-neutral. Every layer may use any
-//! Porter-Duff or blend mode; a batch that composites anything other than
-//! source-over against existing content renders over a backdrop copy of the
-//! previous pixels, once per batch.
+//! Batches are device-space and backend-neutral. A root-level layer may use
+//! any Porter-Duff or blend mode against the retained pixels: a batch with
+//! such a layer renders over a backdrop copy of the previous pixels, once
+//! per batch. A nested layer composites against its parent layer's isolated
+//! contents, as layers do, so a caller that wants a mode to reach the
+//! surface puts it on the root-level layer that carries the clip.
 
 use std::sync::Arc;
 use vello_sparse_common::{
@@ -125,6 +127,11 @@ pub enum SurfaceError {
     /// This backend cannot draw the item; the caller may move the surface to
     /// a backend that can.
     Unsupported { item: usize, reason: &'static str },
+    /// The batch could not be flattened even after refusing every item that
+    /// fails alone.
+    Unflattenable,
+    /// A written pixel has a colour channel above its alpha.
+    NotPremultiplied,
 }
 
 /// What one `apply` did.
@@ -140,14 +147,25 @@ pub struct SurfaceReport {
 /// Whether compositing this mode over existing pixels differs from
 /// compositing it over transparent black and then source-over.
 pub(crate) fn reads_backdrop(blend: BlendMode) -> bool {
-    blend.compose != Compose::SrcOver || blend.mix != Mix::Normal
+    blend.compose != Compose::Dest
+        && (blend.compose != Compose::SrcOver || blend.mix != Mix::Normal)
 }
 
 pub(crate) fn batch_reads_backdrop(batch: &SurfaceBatch) -> bool {
-    batch
-        .items
-        .iter()
-        .any(|item| matches!(item, SurfaceItem::PushLayer(layer) if reads_backdrop(layer.blend)))
+    let mut depth = 0usize;
+    for item in &batch.items {
+        match item {
+            SurfaceItem::PushLayer(layer) => {
+                if depth == 0 && reads_backdrop(layer.blend) {
+                    return true;
+                }
+                depth += 1;
+            }
+            SurfaceItem::PopLayer => depth = depth.saturating_sub(1),
+            SurfaceItem::Draw(_) => {}
+        }
+    }
+    false
 }
 
 pub(crate) fn check_balanced(batch: &SurfaceBatch) -> Result<(), SurfaceError> {
@@ -170,7 +188,16 @@ pub(crate) fn check_balanced(batch: &SurfaceBatch) -> Result<(), SurfaceError> {
 
 pub(crate) fn surface_size(width: u32, height: u32) -> Result<(u16, u16), SurfaceError> {
     match (u16::try_from(width), u16::try_from(height)) {
-        (Ok(w), Ok(h)) if w > 0 && h > 0 => Ok((w, h)),
+        (Ok(w), Ok(h))
+            if w > 0
+                && h > 0
+                && usize::from(w)
+                    .checked_mul(usize::from(h))
+                    .and_then(|n| n.checked_mul(4))
+                    .is_some() =>
+        {
+            Ok((w, h))
+        }
         _ => Err(SurfaceError::Size { width, height }),
     }
 }
@@ -185,7 +212,10 @@ pub(crate) fn check_region(
         && h > 0
         && x.checked_add(w).is_some_and(|r| r <= u32::from(width))
         && y.checked_add(h).is_some_and(|b| b <= u32::from(height));
-    if fits && len == w as usize * h as usize * 4 {
+    let expected = (w as usize)
+        .checked_mul(h as usize)
+        .and_then(|n| n.checked_mul(4));
+    if fits && Some(len) == expected {
         Ok(())
     } else {
         Err(SurfaceError::Region)

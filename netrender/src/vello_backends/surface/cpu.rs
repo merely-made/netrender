@@ -12,12 +12,13 @@ use super::{
     check_region, surface_size,
 };
 use std::sync::Arc;
-use vello_cpu::{RasterizerSettings, RenderContext, RenderMode, Resources, TargetInit};
+use vello_cpu::{RasterizerSettings, RenderContext, RenderMode, RenderSettings, Resources, TargetInit};
 use vello_sparse_common::{
     filter_effects::{EdgeMode, Filter, FilterPrimitive},
     kurbo::{Affine, Rect},
     paint::{Image, ImageSource, PaintType},
-    peniko::{Color, Extend, ImageQuality, ImageSampler},
+    peniko::{Color, Extend, ImageAlphaType, ImageQuality, ImageSampler},
+    pixmap::PixelMetadata,
 };
 
 /// A persistent CPU raster target. Single-threaded, because the sparse CPU
@@ -54,7 +55,16 @@ impl CpuSurface {
         drop(probe);
         Ok(Self {
             pixmap: SurfacePixmap::new(w, h),
-            context: RenderContext::new(w, h),
+            // num_threads 0 keeps the single-threaded dispatcher even when
+            // feature unification turns multithreading on.
+            context: RenderContext::new_with(
+                w,
+                h,
+                RenderSettings {
+                    num_threads: 0,
+                    ..Default::default()
+                },
+            ),
             resources: Resources::new(),
             generation: 0,
         })
@@ -77,25 +87,34 @@ impl CpuSurface {
         &self.pixmap
     }
 
-    /// Draw a batch onto the existing pixels. Items whose geometry exceeds
-    /// the flattening budget are refused one by one; the rest draw.
+    /// Draw a batch onto the existing pixels. A draw, or a layer with its
+    /// contents, whose geometry cannot be flattened is refused alone and
+    /// reported; the rest draw.
     ///
     /// # Errors
-    /// `UnbalancedLayers` when layers do not nest; nothing is drawn.
+    /// `UnbalancedLayers` when layers do not nest, `Size` when the backdrop
+    /// copy cannot be allocated, `Unflattenable` when the batch still fails
+    /// after refusals. Nothing is drawn on error.
     pub fn apply(&mut self, batch: &SurfaceBatch) -> Result<SurfaceReport, SurfaceError> {
         check_balanced(batch)?;
         if batch.items.is_empty() {
             return Ok(SurfaceReport::default());
         }
-        let backdrop = batch_reads_backdrop(batch).then(|| Arc::new(self.pixmap.clone()));
+        let backdrop = if batch_reads_backdrop(batch) {
+            Some(Arc::new(self.backdrop_copy()?))
+        } else {
+            None
+        };
+        let mut skip = vec![false; batch.items.len()];
         let mut refused = Vec::new();
-        loop {
-            self.record(batch, &refused, backdrop.as_ref());
-            self.context.flush();
-            if self.context.flattening_error().is_none() {
-                break;
+        self.record(batch, &skip, backdrop.as_ref());
+        if self.context.flattening_error().is_some() {
+            refused = self.probe(batch, &mut skip);
+            self.record(batch, &skip, backdrop.as_ref());
+            if self.context.flattening_error().is_some() {
+                self.context.reset();
+                return Err(SurfaceError::Unflattenable);
             }
-            refused.push(self.first_refused(batch, &refused));
         }
         let target_init = if backdrop.is_some() {
             TargetInit::Clear(Color::TRANSPARENT)
@@ -109,8 +128,9 @@ impl CpuSurface {
         };
         self.context
             .render_with(&mut self.pixmap, &mut self.resources, settings);
+        // Drop the recording's references to the backdrop and image paints.
+        self.context.reset();
         self.generation = self.generation.wrapping_add(1);
-        refused.sort_unstable();
         Ok(SurfaceReport {
             backdrop: backdrop.is_some(),
             refused,
@@ -132,13 +152,23 @@ impl CpuSurface {
     /// without compositing.
     ///
     /// # Errors
-    /// `Region` when the rectangle leaves the surface or `pixels` has the wrong length.
+    /// `Region` when the rectangle leaves the surface or `pixels` has the
+    /// wrong length, `NotPremultiplied` when a colour channel exceeds its
+    /// alpha. Nothing is written on error.
     pub fn write(&mut self, region: [u32; 4], pixels: &[u8]) -> Result<(), SurfaceError> {
         let size = (self.width(), self.height());
         check_region(size, region, pixels.len())?;
-        let stride = size.0;
-        copy_rows_into(self.pixmap.data_as_u8_slice_mut(), stride, region, pixels);
-        self.pixmap.recompute_may_have_transparency();
+        let mut translucent = false;
+        for px in pixels.as_chunks::<4>().0 {
+            if px[0] > px[3] || px[1] > px[3] || px[2] > px[3] {
+                return Err(SurfaceError::NotPremultiplied);
+            }
+            translucent |= px[3] != 255;
+        }
+        copy_rows_into(self.pixmap.data_as_u8_slice_mut(), size.0, region, pixels);
+        if translucent {
+            self.pixmap.set_may_have_transparency(true);
+        }
         self.generation = self.generation.wrapping_add(1);
         Ok(())
     }
@@ -150,44 +180,112 @@ impl CpuSurface {
         self.generation = self.generation.wrapping_add(1);
     }
 
+    fn backdrop_copy(&self) -> Result<SurfacePixmap, SurfaceError> {
+        let source = self.pixmap.data_as_u8_slice();
+        let mut data = Vec::new();
+        data.try_reserve_exact(source.len())
+            .map_err(|_| SurfaceError::Size {
+                width: u32::from(self.width()),
+                height: u32::from(self.height()),
+            })?;
+        data.extend_from_slice(source);
+        Ok(SurfacePixmap::from_parts(
+            data,
+            self.width(),
+            self.height(),
+            PixelMetadata {
+                may_have_transparency: self.pixmap.may_have_transparency(),
+                alpha_type: ImageAlphaType::AlphaPremultiplied,
+            },
+        ))
+    }
+
+    /// Record and flush everything not skipped.
     fn record(
         &mut self,
         batch: &SurfaceBatch,
-        skip: &[usize],
+        skip: &[bool],
         backdrop: Option<&Arc<SurfacePixmap>>,
     ) {
         self.context.reset();
         if let Some(backdrop) = backdrop {
             draw_backdrop(&mut self.context, backdrop);
         }
-        for (index, item) in batch.items.iter().enumerate() {
+        for (item, _) in batch.items.iter().zip(skip).filter(|(_, skip)| !**skip) {
             match item {
-                SurfaceItem::Draw(draw) if !skip.contains(&index) => {
-                    draw_item(&mut self.context, draw)
-                }
-                SurfaceItem::Draw(_) => {}
+                SurfaceItem::Draw(draw) => draw_item(&mut self.context, draw),
                 SurfaceItem::PushLayer(layer) => push_layer(&mut self.context, layer),
                 SurfaceItem::PopLayer => self.context.pop_layer(),
             }
         }
+        self.context.flush();
     }
 
-    /// The first draw, in order, whose geometry trips the flattening budget.
-    fn first_refused(&mut self, batch: &SurfaceBatch, skip: &[usize]) -> usize {
-        for (index, item) in batch.items.iter().enumerate() {
-            if skip.contains(&index) || !matches!(item, SurfaceItem::Draw(_)) {
-                continue;
+    /// Find each draw or layer that cannot be flattened, replaying it inside
+    /// its enclosing layers (a filter layer flattens in a padded viewport).
+    /// A refused layer takes its contents with it. One pass, in order.
+    fn probe(&mut self, batch: &SurfaceBatch, skip: &mut [bool]) -> Vec<usize> {
+        let mut refused = Vec::new();
+        let mut stack: Vec<&SurfaceLayer> = Vec::new();
+        let mut index = 0;
+        while index < batch.items.len() {
+            let item = &batch.items[index];
+            if matches!(item, SurfaceItem::PopLayer) {
+                stack.pop();
+            } else if self.refuses(&stack, item) {
+                refused.push(index);
+                let end = subtree_end(batch, index);
+                skip[index..=end].fill(true);
+                index = end;
+            } else if let SurfaceItem::PushLayer(layer) = item {
+                stack.push(layer);
             }
-            let mut probe = SurfaceBatch::default();
-            probe.items.push(item.clone());
-            self.record(&probe, &[], None);
-            self.context.flush();
-            if self.context.flattening_error().is_some() {
-                return index;
-            }
+            index += 1;
         }
-        unreachable!("a refused recording contains at least one over-budget draw")
+        refused
     }
+
+    fn refuses(&mut self, stack: &[&SurfaceLayer], item: &SurfaceItem) -> bool {
+        self.context.reset();
+        for layer in stack {
+            push_layer(&mut self.context, layer);
+        }
+        match item {
+            SurfaceItem::Draw(draw) => draw_item(&mut self.context, draw),
+            SurfaceItem::PushLayer(layer) => {
+                push_layer(&mut self.context, layer);
+                self.context.pop_layer();
+            }
+            SurfaceItem::PopLayer => {}
+        }
+        for _ in stack {
+            self.context.pop_layer();
+        }
+        self.context.flush();
+        self.context.flattening_error().is_some()
+    }
+}
+
+/// The index of the item that closes `index`: itself for a draw, the
+/// matching pop for a layer.
+fn subtree_end(batch: &SurfaceBatch, index: usize) -> usize {
+    if !matches!(batch.items[index], SurfaceItem::PushLayer(_)) {
+        return index;
+    }
+    let mut depth = 0usize;
+    for (offset, item) in batch.items[index..].iter().enumerate() {
+        match item {
+            SurfaceItem::PushLayer(_) => depth += 1,
+            SurfaceItem::PopLayer => {
+                depth -= 1;
+                if depth == 0 {
+                    return index + offset;
+                }
+            }
+            SurfaceItem::Draw(_) => {}
+        }
+    }
+    unreachable!("check_balanced ran first")
 }
 
 fn draw_backdrop(context: &mut RenderContext, backdrop: &Arc<SurfacePixmap>) {
