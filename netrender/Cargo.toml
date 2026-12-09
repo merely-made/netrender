@@ -64,7 +64,7 @@ vello_cpu = { workspace = true, features = ["std", "u8_pipeline", "text"], optio
 vello_hybrid = { workspace = true, features = ["std", "wgpu", "text", "all_shader_features"], optional = true }
 vello_sparse_common = { workspace = true, features = ["std"], optional = true }
 # Same source/type identity as the sparse renderers; Hybrid does not re-export Glyph.
-vello_sparse_text = { package = "netrender-glifo", version = ">=0.5.0,<0.6.0", default-features = false, features = ["std"], optional = true }
+vello_sparse_text = { package = "netrender-glifo", version = ">=0.5.1,<0.6.0", default-features = false, features = ["std"], optional = true }
 # Roadmap R1 — per-glyph hit testing uses skrifa::metrics::GlyphMetrics
 # to query real font-supplied glyph bounds instead of the em-box
 # approximation. Pinned at the same minor as Vello's transitive
