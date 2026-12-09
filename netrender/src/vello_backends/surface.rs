@@ -221,6 +221,40 @@ pub(crate) fn surface_size(width: u32, height: u32) -> Result<(u16, u16), Surfac
     }
 }
 
+/// A pixmap from premultiplied RGBA8, for image paints.
+///
+/// # Errors
+/// `Region` when `data` is not `width * height * 4` bytes, `NotPremultiplied`
+/// when a colour channel exceeds its alpha.
+pub fn premultiplied_pixmap(
+    data: Vec<u8>,
+    width: u16,
+    height: u16,
+) -> Result<SurfacePixmap, SurfaceError> {
+    let expected = usize::from(width) * usize::from(height) * 4;
+    if width == 0 || height == 0 || data.len() != expected {
+        return Err(SurfaceError::Region);
+    }
+    let mut translucent = false;
+    for px in data.as_chunks::<4>().0 {
+        if px[0] > px[3] || px[1] > px[3] || px[2] > px[3] {
+            return Err(SurfaceError::NotPremultiplied);
+        }
+        translucent |= px[3] != 255;
+    }
+    // Capacity must be a multiple of four for the pixmap.
+    let data = data.into_boxed_slice().into_vec();
+    Ok(Pixmap::from_parts(
+        data,
+        width,
+        height,
+        vello_sparse_common::pixmap::PixelMetadata {
+            may_have_transparency: translucent,
+            alpha_type: vello_sparse_common::peniko::ImageAlphaType::AlphaPremultiplied,
+        },
+    ))
+}
+
 /// Validate a region against a surface and a premultiplied RGBA8 slice.
 pub(crate) fn check_region(
     (width, height): (u16, u16),
