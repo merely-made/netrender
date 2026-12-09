@@ -14,6 +14,12 @@
 //! per batch. A nested layer composites against its parent layer's isolated
 //! contents, as layers do, so a caller that wants a mode to reach the
 //! surface puts it on the root-level layer that carries the clip.
+//!
+//! A layer's clips intersect. One clip bounds the layer's composite directly.
+//! For more, a non-source-over root-level layer nests a replacing layer per
+//! outer clip, each starting from the retained pixels, so the mode reaches
+//! exactly the intersection; the batch is split before such a layer so the
+//! retained pixels include every earlier item.
 
 use std::sync::Arc;
 use vello_sparse_common::{
@@ -76,10 +82,17 @@ pub struct SurfaceImage {
     pub alpha: f32,
 }
 
+/// A clip path in the layer transform's space, with its fill rule.
+#[derive(Debug, Clone)]
+pub struct SurfaceClip {
+    pub path: BezPath,
+    pub rule: Fill,
+}
+
 #[derive(Debug, Clone)]
 pub struct SurfaceLayer {
-    /// Clip path in the layer transform's space, with its fill rule.
-    pub clip: Option<(BezPath, Fill)>,
+    /// Clips, intersected, outermost first.
+    pub clips: Vec<SurfaceClip>,
     /// Transform for the clip path and the filter.
     pub transform: Affine,
     pub blend: BlendMode,
@@ -90,7 +103,7 @@ pub struct SurfaceLayer {
 impl SurfaceLayer {
     pub fn new(blend: BlendMode) -> Self {
         Self {
-            clip: None,
+            clips: Vec::new(),
             transform: Affine::IDENTITY,
             blend,
             opacity: 1.0,
@@ -149,6 +162,12 @@ pub struct SurfaceReport {
 pub(crate) fn reads_backdrop(blend: BlendMode) -> bool {
     blend.compose != Compose::Dest
         && (blend.compose != Compose::SrcOver || blend.mix != Mix::Normal)
+}
+
+/// Whether a root-level layer needs the retained pixels nested under its
+/// outer clips, so the batch splits before it.
+pub(crate) fn splits_batch(layer: &SurfaceLayer) -> bool {
+    layer.clips.len() > 1 && reads_backdrop(layer.blend)
 }
 
 pub(crate) fn batch_reads_backdrop(batch: &SurfaceBatch) -> bool {

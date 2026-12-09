@@ -9,7 +9,7 @@
 use super::{
     SurfaceBatch, SurfaceDraw, SurfaceError, SurfaceFilter, SurfaceItem, SurfaceLayer,
     SurfacePaint, SurfacePixmap, SurfaceReport, SurfaceShape, batch_reads_backdrop, check_balanced,
-    check_region, surface_size,
+    check_region, reads_backdrop, splits_batch, surface_size,
 };
 use std::sync::Arc;
 use vello_cpu::{RasterizerSettings, RenderContext, RenderMode, RenderSettings, Resources, TargetInit};
@@ -17,7 +17,7 @@ use vello_sparse_common::{
     filter_effects::{EdgeMode, Filter, FilterPrimitive},
     kurbo::{Affine, Rect},
     paint::{Image, ImageSource, PaintType},
-    peniko::{Color, Extend, ImageAlphaType, ImageQuality, ImageSampler},
+    peniko::{BlendMode, Color, Compose, Extend, ImageAlphaType, ImageQuality, ImageSampler, Mix},
     pixmap::PixelMetadata,
 };
 
@@ -97,6 +97,33 @@ impl CpuSurface {
     /// after refusals. Nothing is drawn on error.
     pub fn apply(&mut self, batch: &SurfaceBatch) -> Result<SurfaceReport, SurfaceError> {
         check_balanced(batch)?;
+        let splits = split_points(batch);
+        if splits.is_empty() {
+            return self.apply_segment(batch);
+        }
+        // Earlier segments stay drawn if a later one fails.
+        let mut bounds = vec![0];
+        bounds.extend(splits);
+        bounds.push(batch.items.len());
+        let mut report = SurfaceReport::default();
+        for window in bounds.windows(2) {
+            let (start, end) = (window[0], window[1]);
+            if start == end {
+                continue;
+            }
+            let part = SurfaceBatch {
+                items: batch.items[start..end].to_vec(),
+            };
+            let segment = self.apply_segment(&part)?;
+            report.backdrop |= segment.backdrop;
+            report
+                .refused
+                .extend(segment.refused.into_iter().map(|index| index + start));
+        }
+        Ok(report)
+    }
+
+    fn apply_segment(&mut self, batch: &SurfaceBatch) -> Result<SurfaceReport, SurfaceError> {
         if batch.items.is_empty() {
             return Ok(SurfaceReport::default());
         }
@@ -211,11 +238,16 @@ impl CpuSurface {
         if let Some(backdrop) = backdrop {
             draw_backdrop(&mut self.context, backdrop);
         }
+        // Context layers each surface layer pushed, so its pop matches.
+        let mut pops: Vec<usize> = Vec::new();
         for (item, _) in batch.items.iter().zip(skip).filter(|(_, skip)| !**skip) {
             match item {
                 SurfaceItem::Draw(draw) => draw_item(&mut self.context, draw),
-                SurfaceItem::PushLayer(layer) => push_layer(&mut self.context, layer),
-                SurfaceItem::PopLayer => self.context.pop_layer(),
+                SurfaceItem::PushLayer(layer) => {
+                    let root_backdrop = if pops.is_empty() { backdrop } else { None };
+                    pops.push(push_layer(&mut self.context, layer, root_backdrop));
+                }
+                SurfaceItem::PopLayer => pop_layers(&mut self.context, pops.pop().unwrap_or(1)),
             }
         }
         self.context.flush();
@@ -247,20 +279,19 @@ impl CpuSurface {
 
     fn refuses(&mut self, stack: &[&SurfaceLayer], item: &SurfaceItem) -> bool {
         self.context.reset();
+        let mut pops = 0;
         for layer in stack {
-            push_layer(&mut self.context, layer);
+            pops += push_layer(&mut self.context, layer, None);
         }
         match item {
             SurfaceItem::Draw(draw) => draw_item(&mut self.context, draw),
             SurfaceItem::PushLayer(layer) => {
-                push_layer(&mut self.context, layer);
-                self.context.pop_layer();
+                let count = push_layer(&mut self.context, layer, None);
+                pop_layers(&mut self.context, count);
             }
             SurfaceItem::PopLayer => {}
         }
-        for _ in stack {
-            self.context.pop_layer();
-        }
+        pop_layers(&mut self.context, pops);
         self.context.flush();
         self.context.flattening_error().is_some()
     }
@@ -329,10 +360,35 @@ fn draw_item(context: &mut RenderContext, draw: &SurfaceDraw) {
     }
 }
 
-fn push_layer(context: &mut RenderContext, layer: &SurfaceLayer) {
+/// Push one surface layer and return how many context layers that took.
+/// `backdrop` is the retained pixels when the layer is at the root.
+fn push_layer(
+    context: &mut RenderContext,
+    layer: &SurfaceLayer,
+    backdrop: Option<&Arc<SurfacePixmap>>,
+) -> usize {
+    let (inner, outer) = match layer.clips.split_last() {
+        Some((inner, outer)) => (Some(inner), outer),
+        None => (None, &[][..]),
+    };
+    let nested = backdrop.filter(|_| reads_backdrop(layer.blend));
+    for clip in outer {
+        context.set_transform(layer.transform);
+        context.set_fill_rule(clip.rule);
+        match nested {
+            // Start from the retained pixels and replace within this clip,
+            // so the inner mode composites against them.
+            Some(backdrop) => {
+                let copy = BlendMode::new(Mix::Normal, Compose::Copy);
+                context.push_layer(Some(&clip.path), Some(copy), None, None, None);
+                draw_backdrop(context, backdrop);
+            }
+            None => context.push_layer(Some(&clip.path), None, None, None, None),
+        }
+    }
     context.set_transform(layer.transform);
-    if let Some((_, rule)) = &layer.clip {
-        context.set_fill_rule(*rule);
+    if let Some(clip) = inner {
+        context.set_fill_rule(clip.rule);
     }
     let filter = layer.filter.map(|filter| {
         Filter::from_primitive(match filter {
@@ -359,12 +415,39 @@ fn push_layer(context: &mut RenderContext, layer: &SurfaceLayer) {
         })
     });
     context.push_layer(
-        layer.clip.as_ref().map(|(path, _)| path),
+        inner.map(|clip| &clip.path),
         Some(layer.blend),
         Some(layer.opacity),
         None,
         filter,
     );
+    outer.len() + 1
+}
+
+fn pop_layers(context: &mut RenderContext, count: usize) {
+    for _ in 0..count {
+        context.pop_layer();
+    }
+}
+
+/// Root-level layers that need the retained pixels as they stand, after
+/// every earlier item; the batch is applied in segments starting at each.
+fn split_points(batch: &SurfaceBatch) -> Vec<usize> {
+    let mut depth = 0usize;
+    let mut points = Vec::new();
+    for (index, item) in batch.items.iter().enumerate() {
+        match item {
+            SurfaceItem::PushLayer(layer) => {
+                if depth == 0 && index > 0 && splits_batch(layer) {
+                    points.push(index);
+                }
+                depth += 1;
+            }
+            SurfaceItem::PopLayer => depth = depth.saturating_sub(1),
+            SurfaceItem::Draw(_) => {}
+        }
+    }
+    points
 }
 
 pub(super) fn image(

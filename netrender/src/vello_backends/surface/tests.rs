@@ -34,8 +34,15 @@ fn batch(items: Vec<SurfaceItem>) -> SurfaceBatch {
 
 fn layer(blend: BlendMode, clip: Option<Rect>) -> SurfaceItem {
     let mut layer = SurfaceLayer::new(blend);
-    layer.clip = clip.map(|rect| (rect.to_path(0.1), Fill::NonZero));
+    layer.clips = clip.into_iter().map(clip_of).collect();
     SurfaceItem::PushLayer(layer)
+}
+
+fn clip_of(rect: Rect) -> SurfaceClip {
+    SurfaceClip {
+        path: rect.to_path(0.1),
+        rule: Fill::NonZero,
+    }
 }
 
 fn pixel(surface: &CpuSurface, x: u32, y: u32) -> [u8; 4] {
@@ -294,7 +301,10 @@ fn unflattenable_items_are_refused_alone() {
         rule: Fill::NonZero,
     };
     let mut bad_clip = SurfaceLayer::new(BlendMode::default());
-    bad_clip.clip = Some((unflattenable(), Fill::NonZero));
+    bad_clip.clips = vec![SurfaceClip {
+        path: unflattenable(),
+        rule: Fill::NonZero,
+    }];
     let mut blur = SurfaceLayer::new(BlendMode::default());
     blur.filter = Some(SurfaceFilter::Blur {
         std_dev_x: 1.0,
@@ -392,4 +402,64 @@ fn regions_and_layers_are_checked() {
     assert_eq!(pixel(&surface, 1, 1), BLUE);
     surface.clear();
     assert_eq!(pixel(&surface, 1, 1), NONE);
+}
+
+/// Red everywhere, green on columns 16..24, then `blend` draws blue on
+/// columns 8..20 of rows 0..2 inside clips rows 0..6 and columns 0..16.
+fn two_clips(blend: BlendMode) -> CpuSurface {
+    let mut surface = CpuSurface::new(W, H).unwrap();
+    let full = Rect::new(0.0, 0.0, f64::from(W), f64::from(H));
+    surface
+        .apply(&batch(vec![rect_draw(full, Color::from_rgb8(255, 0, 0))]))
+        .unwrap();
+    let mut clipped = SurfaceLayer::new(blend);
+    clipped.clips = vec![
+        clip_of(Rect::new(0.0, 0.0, f64::from(W), 6.0)),
+        clip_of(Rect::new(0.0, 0.0, 16.0, f64::from(H))),
+    ];
+    let items = vec![
+        // Drawn in the same batch, before the layer: the split keeps it.
+        rect_draw(
+            Rect::new(16.0, 0.0, f64::from(W), f64::from(H)),
+            Color::from_rgb8(0, 255, 0),
+        ),
+        SurfaceItem::PushLayer(clipped),
+        rect_draw(Rect::new(8.0, 0.0, 20.0, 2.0), Color::from_rgb8(0, 0, 255)),
+        SurfaceItem::PopLayer,
+    ];
+    surface.apply(&batch(items)).unwrap();
+    surface
+}
+
+const GREEN: [u8; 4] = [0, 255, 0, 255];
+
+#[test]
+fn a_mode_reaches_exactly_the_intersection_of_its_clips() {
+    let copy = two_clips(mode(Compose::Copy));
+    // Inside both clips: the source, or cleared where it has none.
+    assert_eq!(
+        [pixel(&copy, 10, 1), pixel(&copy, 2, 1), pixel(&copy, 10, 4)],
+        [BLUE, NONE, NONE]
+    );
+    // Outside either clip, including what the batch drew first: kept.
+    assert_eq!(
+        [pixel(&copy, 18, 1), pixel(&copy, 2, 8), pixel(&copy, 18, 8)],
+        [GREEN, RED, GREEN]
+    );
+
+    let over = two_clips(mode(Compose::SrcOver));
+    assert_eq!(
+        [pixel(&over, 10, 1), pixel(&over, 2, 1), pixel(&over, 18, 1)],
+        [BLUE, RED, GREEN]
+    );
+
+    let dest_out = two_clips(mode(Compose::DestOut));
+    assert_eq!(
+        [
+            pixel(&dest_out, 10, 1),
+            pixel(&dest_out, 2, 1),
+            pixel(&dest_out, 18, 1)
+        ],
+        [NONE, RED, GREEN]
+    );
 }
