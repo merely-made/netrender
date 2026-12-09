@@ -1,7 +1,7 @@
 [package]
 rust-version = "1.97.1"
 name = "netrender"
-version = "0.3.0"
+version = "0.3.1"
 license = "MPL-2.0"
 repository = "https://github.com/merely-made/netrender"
 readme = "../README.md"
@@ -20,6 +20,8 @@ wgpu = ["dep:wgpu", "dep:vello", "netrender_device/wgpu"]
 # Classic Vello rasterization. A native build with `wgpu` must have it:
 # Renderer presents through Classic everywhere but wasm32 browser artifacts.
 classic-vello = ["wgpu"]
+# Inert since 0.3.1, kept for semver: leave out `classic-vello` instead.
+without-classic-vello = []
 # Roadmap A2 — Scene capture / replay support. Adds serde derives to
 # Scene types and exposes `Scene::snapshot_postcard` /
 # `replay_postcard` (small/fast binary fixtures) and
@@ -58,7 +60,7 @@ log.workspace = true
 # the subscriber and chooses the level. netrender never depends on the app.
 tracing = "0.1"
 wgpu = { workspace = true, features = ["std", "parking_lot", "wgsl"], optional = true }
-netrender_device = { version = "0.2.0", path = "../netrender_device", default-features = false }
+netrender_device = { version = "0.2.1", path = "../netrender_device", default-features = false }
 vello = { workspace = true, features = ["wgpu", "bump_estimate"], optional = true }
 vello_cpu = { workspace = true, features = ["std", "u8_pipeline", "text"], optional = true }
 vello_hybrid = { workspace = true, features = ["std", "wgpu", "text", "all_shader_features"], optional = true }
