@@ -21,6 +21,9 @@
 //! exactly the intersection; the batch is split before such a layer so the
 //! retained pixels include every earlier item.
 
+// The helpers below serve the renderers; a build without them keeps only the vocabulary.
+#![cfg_attr(not(feature = "vello-cpu"), allow(dead_code))]
+
 use std::sync::Arc;
 use vello_sparse_common::{
     kurbo::{Affine, BezPath, Rect, Stroke},
@@ -145,6 +148,8 @@ pub enum SurfaceError {
     Unflattenable,
     /// A written pixel has a colour channel above its alpha.
     NotPremultiplied,
+    /// The GPU renderer rejected a recording, or a readback failed.
+    Device(String),
 }
 
 /// What one `apply` did.
@@ -170,9 +175,9 @@ pub(crate) fn splits_batch(layer: &SurfaceLayer) -> bool {
     layer.clips.len() > 1 && reads_backdrop(layer.blend)
 }
 
-pub(crate) fn batch_reads_backdrop(batch: &SurfaceBatch) -> bool {
+pub(crate) fn reads_backdrop_at_root(items: &[SurfaceItem]) -> bool {
     let mut depth = 0usize;
-    for item in &batch.items {
+    for item in items {
         match item {
             SurfaceItem::PushLayer(layer) => {
                 if depth == 0 && reads_backdrop(layer.blend) {
@@ -276,8 +281,18 @@ pub(crate) fn check_region(
 }
 
 #[cfg(feature = "vello-cpu")]
+mod record;
+#[cfg(feature = "vello-cpu")]
 mod cpu;
 #[cfg(feature = "vello-cpu")]
 pub use cpu::CpuSurface;
 #[cfg(all(test, feature = "vello-cpu"))]
 mod tests;
+#[cfg(all(feature = "vello-cpu", feature = "vello-hybrid"))]
+mod gpu;
+#[cfg(all(feature = "vello-cpu", feature = "vello-hybrid"))]
+mod readback;
+#[cfg(all(feature = "vello-cpu", feature = "vello-hybrid"))]
+pub use gpu::{GpuSurface, GpuSurfaceRenderer};
+#[cfg(all(test, feature = "vello-cpu", feature = "vello-hybrid", not(target_arch = "wasm32")))]
+mod gpu_tests;

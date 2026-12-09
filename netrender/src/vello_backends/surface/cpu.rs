@@ -7,17 +7,18 @@
 //! The CPU surface: a persistent premultiplied pixmap, the reference output.
 
 use super::{
-    SurfaceBatch, SurfaceDraw, SurfaceError, SurfaceFilter, SurfaceItem, SurfaceLayer,
-    SurfacePaint, SurfacePixmap, SurfaceReport, SurfaceShape, batch_reads_backdrop, check_balanced,
-    check_region, reads_backdrop, splits_batch, surface_size,
+    SurfaceBatch, SurfaceError, SurfaceItem, SurfacePixmap, SurfaceReport, check_balanced,
+    check_region,
+    record::{self, Recorder},
+    reads_backdrop_at_root, surface_size,
 };
 use std::sync::Arc;
 use vello_cpu::{RasterizerSettings, RenderContext, RenderMode, RenderSettings, Resources, TargetInit};
 use vello_sparse_common::{
-    filter_effects::{EdgeMode, Filter, FilterPrimitive},
-    kurbo::{Affine, Rect},
-    paint::{Image, ImageSource, PaintType},
-    peniko::{BlendMode, Color, Compose, Extend, ImageAlphaType, ImageQuality, ImageSampler, Mix},
+    filter_effects::Filter,
+    kurbo::{Affine, BezPath, Rect, Stroke},
+    paint::{ImageSource, PaintType},
+    peniko::{BlendMode, Color, Fill, ImageAlphaType},
     pixmap::PixelMetadata,
 };
 
@@ -93,28 +94,14 @@ impl CpuSurface {
     ///
     /// # Errors
     /// `UnbalancedLayers` when layers do not nest, `Size` when the backdrop
-    /// copy cannot be allocated, `Unflattenable` when the batch still fails
-    /// after refusals. Nothing is drawn on error.
+    /// copy cannot be allocated, `Unflattenable` when a segment still fails
+    /// after refusals. Nothing of that segment is drawn; earlier segments stay.
     pub fn apply(&mut self, batch: &SurfaceBatch) -> Result<SurfaceReport, SurfaceError> {
         check_balanced(batch)?;
-        let splits = split_points(batch);
-        if splits.is_empty() {
-            return self.apply_segment(batch);
-        }
-        // Earlier segments stay drawn if a later one fails.
-        let mut bounds = vec![0];
-        bounds.extend(splits);
-        bounds.push(batch.items.len());
         let mut report = SurfaceReport::default();
-        for window in bounds.windows(2) {
-            let (start, end) = (window[0], window[1]);
-            if start == end {
-                continue;
-            }
-            let part = SurfaceBatch {
-                items: batch.items[start..end].to_vec(),
-            };
-            let segment = self.apply_segment(&part)?;
+        for range in record::segments(batch) {
+            let start = range.start;
+            let segment = self.apply_segment(&batch.items[range])?;
             report.backdrop |= segment.backdrop;
             report
                 .refused
@@ -123,27 +110,29 @@ impl CpuSurface {
         Ok(report)
     }
 
-    fn apply_segment(&mut self, batch: &SurfaceBatch) -> Result<SurfaceReport, SurfaceError> {
-        if batch.items.is_empty() {
-            return Ok(SurfaceReport::default());
-        }
-        let backdrop = if batch_reads_backdrop(batch) {
+    fn apply_segment(&mut self, items: &[SurfaceItem]) -> Result<SurfaceReport, SurfaceError> {
+        let backdrop = if reads_backdrop_at_root(items) {
             Some(Arc::new(self.backdrop_copy()?))
         } else {
             None
         };
-        let mut skip = vec![false; batch.items.len()];
+        let reads = backdrop.is_some();
+        let mut rec = CpuRecorder {
+            context: &mut self.context,
+            backdrop,
+        };
+        let mut skip = vec![false; items.len()];
         let mut refused = Vec::new();
-        self.record(batch, &skip, backdrop.as_ref());
-        if self.context.flattening_error().is_some() {
-            refused = self.probe(batch, &mut skip);
-            self.record(batch, &skip, backdrop.as_ref());
-            if self.context.flattening_error().is_some() {
-                self.context.reset();
+        record::record(&mut rec, items, &skip, reads);
+        if rec.failed() {
+            refused = record::probe(&mut rec, items, &mut skip);
+            record::record(&mut rec, items, &skip, reads);
+            if rec.failed() {
+                rec.context.reset();
                 return Err(SurfaceError::Unflattenable);
             }
         }
-        let target_init = if backdrop.is_some() {
+        let target_init = if reads {
             TargetInit::Clear(Color::TRANSPARENT)
         } else {
             TargetInit::SrcOver
@@ -159,7 +148,7 @@ impl CpuSurface {
         self.context.reset();
         self.generation = self.generation.wrapping_add(1);
         Ok(SurfaceReport {
-            backdrop: backdrop.is_some(),
+            backdrop: reads,
             refused,
         })
     }
@@ -226,245 +215,68 @@ impl CpuSurface {
             },
         ))
     }
+}
 
-    /// Record and flush everything not skipped.
-    fn record(
+/// The CPU context as a recorder: images sample their pixmaps directly.
+struct CpuRecorder<'a> {
+    context: &'a mut RenderContext,
+    backdrop: Option<Arc<SurfacePixmap>>,
+}
+
+impl Recorder for CpuRecorder<'_> {
+    fn reset(&mut self) {
+        self.context.reset();
+    }
+    fn set_transform(&mut self, transform: Affine) {
+        self.context.set_transform(transform);
+    }
+    fn set_paint_transform(&mut self, transform: Affine) {
+        self.context.set_paint_transform(transform);
+    }
+    fn set_paint(&mut self, paint: PaintType) {
+        self.context.set_paint(paint);
+    }
+    fn set_fill_rule(&mut self, rule: Fill) {
+        self.context.set_fill_rule(rule);
+    }
+    fn set_stroke(&mut self, stroke: Stroke) {
+        self.context.set_stroke(stroke);
+    }
+    fn fill_path(&mut self, path: &BezPath) {
+        self.context.fill_path(path);
+    }
+    fn stroke_path(&mut self, path: &BezPath) {
+        self.context.stroke_path(path);
+    }
+    fn fill_rect(&mut self, rect: &Rect) {
+        self.context.fill_rect(rect);
+    }
+    fn push_layer(
         &mut self,
-        batch: &SurfaceBatch,
-        skip: &[bool],
-        backdrop: Option<&Arc<SurfacePixmap>>,
+        clip: Option<&BezPath>,
+        blend: Option<BlendMode>,
+        opacity: Option<f32>,
+        filter: Option<Filter>,
     ) {
-        self.context.reset();
-        if let Some(backdrop) = backdrop {
-            draw_backdrop(&mut self.context, backdrop);
-        }
-        // Context layers each surface layer pushed, so its pop matches.
-        let mut pops: Vec<usize> = Vec::new();
-        for (item, _) in batch.items.iter().zip(skip).filter(|(_, skip)| !**skip) {
-            match item {
-                SurfaceItem::Draw(draw) => draw_item(&mut self.context, draw),
-                SurfaceItem::PushLayer(layer) => {
-                    let root_backdrop = if pops.is_empty() { backdrop } else { None };
-                    pops.push(push_layer(&mut self.context, layer, root_backdrop));
-                }
-                SurfaceItem::PopLayer => pop_layers(&mut self.context, pops.pop().unwrap_or(1)),
-            }
-        }
+        self.context.push_layer(clip, blend, opacity, None, filter);
+    }
+    fn pop_layer(&mut self) {
+        self.context.pop_layer();
+    }
+    fn flush(&mut self) {
         self.context.flush();
     }
-
-    /// Find each draw or layer that cannot be flattened, replaying it inside
-    /// its enclosing layers (a filter layer flattens in a padded viewport).
-    /// A refused layer takes its contents with it. One pass, in order.
-    fn probe(&mut self, batch: &SurfaceBatch, skip: &mut [bool]) -> Vec<usize> {
-        let mut refused = Vec::new();
-        let mut stack: Vec<&SurfaceLayer> = Vec::new();
-        let mut index = 0;
-        while index < batch.items.len() {
-            let item = &batch.items[index];
-            if matches!(item, SurfaceItem::PopLayer) {
-                stack.pop();
-            } else if self.refuses(&stack, item) {
-                refused.push(index);
-                let end = subtree_end(batch, index);
-                skip[index..=end].fill(true);
-                index = end;
-            } else if let SurfaceItem::PushLayer(layer) = item {
-                stack.push(layer);
-            }
-            index += 1;
-        }
-        refused
-    }
-
-    fn refuses(&mut self, stack: &[&SurfaceLayer], item: &SurfaceItem) -> bool {
-        self.context.reset();
-        let mut pops = 0;
-        for layer in stack {
-            pops += push_layer(&mut self.context, layer, None);
-        }
-        match item {
-            SurfaceItem::Draw(draw) => draw_item(&mut self.context, draw),
-            SurfaceItem::PushLayer(layer) => {
-                let count = push_layer(&mut self.context, layer, None);
-                pop_layers(&mut self.context, count);
-            }
-            SurfaceItem::PopLayer => {}
-        }
-        pop_layers(&mut self.context, pops);
-        self.context.flush();
+    fn failed(&self) -> bool {
         self.context.flattening_error().is_some()
     }
-}
-
-/// The index of the item that closes `index`: itself for a draw, the
-/// matching pop for a layer.
-fn subtree_end(batch: &SurfaceBatch, index: usize) -> usize {
-    if !matches!(batch.items[index], SurfaceItem::PushLayer(_)) {
-        return index;
+    fn size(&self) -> (u16, u16) {
+        (self.context.width(), self.context.height())
     }
-    let mut depth = 0usize;
-    for (offset, item) in batch.items[index..].iter().enumerate() {
-        match item {
-            SurfaceItem::PushLayer(_) => depth += 1,
-            SurfaceItem::PopLayer => {
-                depth -= 1;
-                if depth == 0 {
-                    return index + offset;
-                }
-            }
-            SurfaceItem::Draw(_) => {}
-        }
+    fn image_source(&mut self, pixels: &Arc<SurfacePixmap>) -> ImageSource {
+        ImageSource::Pixmap(pixels.clone())
     }
-    unreachable!("check_balanced ran first")
-}
-
-fn draw_backdrop(context: &mut RenderContext, backdrop: &Arc<SurfacePixmap>) {
-    let (w, h) = (f64::from(backdrop.width()), f64::from(backdrop.height()));
-    context.set_transform(Affine::IDENTITY);
-    context.set_paint_transform(Affine::IDENTITY);
-    context.set_paint(PaintType::Image(image(
-        backdrop.clone(),
-        Extend::Pad,
-        Extend::Pad,
-        ImageQuality::Low,
-        1.0,
-    )));
-    context.fill_rect(&Rect::new(0.0, 0.0, w, h));
-}
-
-fn draw_item(context: &mut RenderContext, draw: &SurfaceDraw) {
-    context.set_transform(draw.transform);
-    context.set_paint_transform(draw.paint_transform);
-    context.set_paint(match &draw.paint {
-        SurfacePaint::Solid(color) => PaintType::Solid(*color),
-        SurfacePaint::Gradient(gradient) => PaintType::Gradient(gradient.clone()),
-        SurfacePaint::Image(img) => PaintType::Image(image(
-            img.pixels.clone(),
-            img.extend_x,
-            img.extend_y,
-            img.quality,
-            img.alpha,
-        )),
-    });
-    match &draw.shape {
-        SurfaceShape::Fill { path, rule } => {
-            context.set_fill_rule(*rule);
-            context.fill_path(path);
-        }
-        SurfaceShape::Stroke { path, stroke } => {
-            context.set_stroke(stroke.clone());
-            context.stroke_path(path);
-        }
-        SurfaceShape::Rect(rect) => context.fill_rect(rect),
-    }
-}
-
-/// Push one surface layer and return how many context layers that took.
-/// `backdrop` is the retained pixels when the layer is at the root.
-fn push_layer(
-    context: &mut RenderContext,
-    layer: &SurfaceLayer,
-    backdrop: Option<&Arc<SurfacePixmap>>,
-) -> usize {
-    let (inner, outer) = match layer.clips.split_last() {
-        Some((inner, outer)) => (Some(inner), outer),
-        None => (None, &[][..]),
-    };
-    let nested = backdrop.filter(|_| reads_backdrop(layer.blend));
-    for clip in outer {
-        context.set_transform(layer.transform);
-        context.set_fill_rule(clip.rule);
-        match nested {
-            // Start from the retained pixels and replace within this clip,
-            // so the inner mode composites against them.
-            Some(backdrop) => {
-                let copy = BlendMode::new(Mix::Normal, Compose::Copy);
-                context.push_layer(Some(&clip.path), Some(copy), None, None, None);
-                draw_backdrop(context, backdrop);
-            }
-            None => context.push_layer(Some(&clip.path), None, None, None, None),
-        }
-    }
-    context.set_transform(layer.transform);
-    if let Some(clip) = inner {
-        context.set_fill_rule(clip.rule);
-    }
-    let filter = layer.filter.map(|filter| {
-        Filter::from_primitive(match filter {
-            SurfaceFilter::Blur {
-                std_dev_x,
-                std_dev_y,
-            } => FilterPrimitive::GaussianBlur {
-                std_deviation_x: std_dev_x,
-                std_deviation_y: std_dev_y,
-                edge_mode: EdgeMode::None,
-            },
-            SurfaceFilter::DropShadowOnly {
-                dx,
-                dy,
-                std_dev,
-                color,
-            } => FilterPrimitive::DropShadowOnly {
-                dx,
-                dy,
-                std_deviation: std_dev,
-                color,
-                edge_mode: EdgeMode::None,
-            },
-        })
-    });
-    context.push_layer(
-        inner.map(|clip| &clip.path),
-        Some(layer.blend),
-        Some(layer.opacity),
-        None,
-        filter,
-    );
-    outer.len() + 1
-}
-
-fn pop_layers(context: &mut RenderContext, count: usize) {
-    for _ in 0..count {
-        context.pop_layer();
-    }
-}
-
-/// Root-level layers that need the retained pixels as they stand, after
-/// every earlier item; the batch is applied in segments starting at each.
-fn split_points(batch: &SurfaceBatch) -> Vec<usize> {
-    let mut depth = 0usize;
-    let mut points = Vec::new();
-    for (index, item) in batch.items.iter().enumerate() {
-        match item {
-            SurfaceItem::PushLayer(layer) => {
-                if depth == 0 && index > 0 && splits_batch(layer) {
-                    points.push(index);
-                }
-                depth += 1;
-            }
-            SurfaceItem::PopLayer => depth = depth.saturating_sub(1),
-            SurfaceItem::Draw(_) => {}
-        }
-    }
-    points
-}
-
-pub(super) fn image(
-    pixels: Arc<SurfacePixmap>,
-    extend_x: Extend,
-    extend_y: Extend,
-    quality: ImageQuality,
-    alpha: f32,
-) -> Image {
-    Image {
-        image: ImageSource::Pixmap(pixels),
-        sampler: ImageSampler {
-            x_extend: extend_x,
-            y_extend: extend_y,
-            quality,
-            alpha,
-        },
+    fn backdrop(&mut self) -> Option<ImageSource> {
+        self.backdrop.clone().map(ImageSource::Pixmap)
     }
 }
 
