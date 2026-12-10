@@ -618,6 +618,12 @@ canonical triangle render/readback, and resize/generation advance. The
 existing NetRender PG4 and Pelt smoke commands remain the cross-crate
 composition and host checks.
 
+**Superseded 2026-12-10 (Mark):** WebGL 2 may start whenever it does not
+conflict with WebGL 1 work. The Genet-side continuation of G1, G2, G5 and G6,
+with the first full CTS census, is
+`genet/design_docs/2026-12-10_webgl_conformance_plan.md`. The original hold
+follows for the record.
+
 Do not start WebGL 2, broad extensions, or the full CTS matrix until
 the W1-W4 lane is green. Once it is green, the next lane is the G1/G2
 correctness ladder: more API validation, translator precision work,
