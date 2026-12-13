@@ -54,6 +54,7 @@ vello-webgl = ["dep:vello_hybrid", "vello_hybrid/webgl", "dep:vello_sparse_commo
 vello-all = ["vello-cpu", "vello-gpu"]
 
 [dependencies]
+paint_list_api = { version = "0.2.0", path = "../paint_list_api" }
 log.workspace = true
 # Host-neutral tracing FACADE. The library only EMITS one span/event on the
 # load-bearing per-frame render op; the consuming app (e.g. meerkat) installs

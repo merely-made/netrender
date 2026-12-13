@@ -118,13 +118,9 @@ fn filter_op_to_scene(f: &ple::FilterOp) -> Option<netrender::SceneFilter> {
 }
 
 pub(crate) fn compose_with_origin(t: &Transform, ox: f32, oy: f32) -> Transform {
-    // The netrender Transform is a flat 16-float array. "translate by
-    // (ox, oy) then apply t" sets the translation columns: [12] += ox,
-    // [13] += oy.
-    let mut out = t.m;
-    out[12] += ox;
-    out[13] += oy;
-    Transform { m: out }
+    // Placement follows the matrix. Translation must multiply the w
+    // row too; adding just m41/m42 is only correct for affine inputs.
+    t.then(&Transform::translate_2d(ox, oy))
 }
 
 pub(crate) fn emit_push_layer(scene: &mut Scene, spec: &ple::LayerSpec, tid: u32) {

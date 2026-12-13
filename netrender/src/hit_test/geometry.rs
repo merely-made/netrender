@@ -70,6 +70,13 @@ pub(super) fn glyph_run_per_glyph_hit(
 
     for (i, g) in run.glyphs.iter().enumerate() {
         let local = glyph_local_aabb(run, i, g, metrics.as_ref());
+        let t = &scene.transforms[run.transform_id as usize];
+        if t.plane().needs_projection() {
+            if aabb_contains(local, t.unproject_point(point)?) {
+                return Some(i);
+            }
+            continue;
+        }
         let world = world_aabb(local, run.transform_id, scene);
         if world[0] <= point[0]
             && point[0] <= world[2]
@@ -138,6 +145,41 @@ pub(super) fn hittable_kind(op: &SceneOp) -> Option<HitOpKind> {
 
 pub(super) fn op_contains_point(op: &SceneOp, p: [f32; 2], scene: &Scene) -> bool {
     use crate::tile_cache::world_aabb_glyph_run;
+
+    // Plane bounds alone over-hit the empty wedges beside a trapezoid.
+    let id = match op {
+        SceneOp::Rect(v) => v.transform_id,
+        SceneOp::Image(v) => v.transform_id,
+        SceneOp::Gradient(v) => v.transform_id,
+        SceneOp::Stroke(v) => v.transform_id,
+        SceneOp::Pattern(v) => v.transform_id,
+        SceneOp::Shape(v) => v.transform_id,
+        SceneOp::GlyphRun(v) => v.transform_id,
+        _ => return false,
+    };
+    let t = &scene.transforms[id as usize];
+    if t.plane().needs_projection() {
+        let Some(local) = t.unproject_point(p) else {
+            return false;
+        };
+        let mut op = op.clone();
+        *crate::scene::op_transform_id_mut(&mut op).unwrap() = 0;
+        let clip = match &mut op {
+            SceneOp::Rect(v) => &mut v.clip_rect,
+            SceneOp::Image(v) => &mut v.clip_rect,
+            SceneOp::Gradient(v) => &mut v.clip_rect,
+            SceneOp::Stroke(v) => &mut v.clip_rect,
+            SceneOp::Pattern(v) => &mut v.clip_rect,
+            SceneOp::Shape(v) => &mut v.clip_rect,
+            SceneOp::GlyphRun(v) => &mut v.clip_rect,
+            _ => unreachable!(),
+        };
+        if !clip_allows(*clip, p) {
+            return false;
+        }
+        *clip = crate::NO_CLIP;
+        return op_contains_point(&op, local, scene);
+    }
 
     // Roadmap R2 — `SceneOp::Shape` gets a path-precise
     // point-in-polygon check after the AABB pre-pass. Other ops

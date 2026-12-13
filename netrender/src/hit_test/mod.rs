@@ -212,6 +212,12 @@ fn clip_aabb_contains_point(
     point: [f32; 2],
 ) -> bool {
     use crate::tile_cache::world_aabb;
+    let transform = &scene.transforms[transform_id as usize];
+    if transform.plane().needs_projection() && !matches!(clip, SceneClip::None) {
+        return transform
+            .unproject_point(point)
+            .is_some_and(|local| clip_aabb_contains_point(clip, 0, scene, local));
+    }
     match clip {
         SceneClip::None => true,
         SceneClip::Rect { rect, radii } => {

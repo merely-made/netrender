@@ -131,9 +131,29 @@ pub(super) fn lower_admitted<C: SparseContext>(
     context: &mut C,
     scene: &Scene,
     images: &std::collections::HashMap<usize, ImagePaint>,
+    draw_text: impl FnMut(&mut C, usize, &crate::scene::SceneGlyphRun),
+) {
+    lower_indexed(
+        context,
+        scene,
+        images,
+        scene.ops.iter().enumerate(),
+        true,
+        draw_text,
+    )
+}
+
+/// Keep original indices when an isolated element becomes one image.
+pub(super) fn lower_indexed<'a, C: SparseContext>(
+    context: &mut C,
+    scene: &Scene,
+    images: &std::collections::HashMap<usize, ImagePaint>,
+    ops: impl Iterator<Item = (usize, &'a SceneOp)>,
+    root: bool,
     mut draw_text: impl FnMut(&mut C, usize, &crate::scene::SceneGlyphRun),
 ) {
-    let has_root_layer = scene.root_alpha != 1.0 || scene.root_blend_mode != SceneBlendMode::Normal;
+    let has_root_layer =
+        root && (scene.root_alpha != 1.0 || scene.root_blend_mode != SceneBlendMode::Normal);
     if has_root_layer {
         context.set_transform(Affine::IDENTITY);
         context.push_layer(
@@ -143,7 +163,7 @@ pub(super) fn lower_admitted<C: SparseContext>(
         );
     }
 
-    for (op_index, op) in scene.ops.iter().enumerate() {
+    for (op_index, op) in ops {
         match op {
             SceneOp::GlyphRun(run) => {
                 let clip = primitive_clip(run.clip_rect, run.clip_corner_radii);

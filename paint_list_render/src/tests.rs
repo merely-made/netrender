@@ -357,6 +357,36 @@ fn draw_rect_emits_scene_rect() {
     assert!(matches!(scene.ops[0], netrender::SceneOp::Rect(_)));
 }
 
+#[test]
+fn placement_origin_follows_the_perspective_divide() {
+    use paint_list_api::{LayoutTransform, TransformKind, TransformSpec};
+    let mut transform = LayoutTransform::identity();
+    transform.m14 = 0.125;
+    let scene = translate_paint_list(&list_with(
+        DeviceIntSize::new(100, 100),
+        vec![
+            PaintCmd::PushTransform(TransformSpec {
+                origin: LayoutPoint::new(12., 16.),
+                transform,
+                kind: TransformKind::Standard,
+            }),
+            PaintCmd::DrawRect(RectItem {
+                placement: placement_at(box2d(8., 8., 12., 16.)),
+                color: ColorF::BLACK,
+            }),
+            PaintCmd::PopTransform,
+        ],
+    ))
+    .unwrap();
+    let netrender::SceneOp::Rect(r) = &scene.ops[0] else {
+        panic!("missing transformed rectangle")
+    };
+    assert_eq!(
+        scene.transforms[r.transform_id as usize].project_point([8., 8.]),
+        Some([16., 20.])
+    );
+}
+
 mod resources;
 
 mod layers;

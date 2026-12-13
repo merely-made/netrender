@@ -45,6 +45,8 @@ pub mod items;
 pub mod primitives;
 pub mod specs;
 
+mod projection;
+pub use projection::PlaneTransform;
 pub use items::*;
 pub use primitives::*;
 pub use specs::*;

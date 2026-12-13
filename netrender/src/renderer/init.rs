@@ -155,6 +155,7 @@ fn create_classic_instance(
         tile_cache_tile_size: options.tile_cache_size,
         surface_tiles: Mutex::new(Default::default()),
         vello_rasterizer,
+        projection_pipeline: Default::default(),
         external_texture_pipelines: Mutex::new(HashMap::new()),
         external_images: Mutex::new(HashMap::new()),
         filter_image_slots: Mutex::new(Default::default()),

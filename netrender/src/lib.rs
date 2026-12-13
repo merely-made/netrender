@@ -48,6 +48,7 @@ mod filter;
 pub mod hit_test;
 pub mod interpolate;
 pub mod profiling;
+mod projection;
 #[cfg(feature = "wgpu")]
 pub use renderer::{ClassicQualityObservation, DiagnosticWorkSpan, GpuReport, GpuStatus};
 pub mod registry;

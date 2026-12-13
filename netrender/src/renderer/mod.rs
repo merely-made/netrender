@@ -55,6 +55,7 @@ use crate::scene::{ImageKey, Scene};
 use crate::tile_cache::TileCache;
 
 mod filter_chain;
+mod projected;
 mod filter_passes;
 mod filters;
 mod output_reuse;
@@ -118,8 +119,8 @@ pub struct Renderer {
     /// Phase 7' — vello-backed tile rasterizer. Constructed at init
     /// when `NetrenderOptions::enable_vello` is true.
     pub(crate) vello_rasterizer: Option<Mutex<crate::vello_tile_rasterizer::VelloTileRasterizer>>,
-    /// Per-target-format pipeline cache for zero-copy external
-    /// texture overlays.
+    projection_pipeline: std::sync::OnceLock<wgpu::ComputePipeline>,
+    /// Per-target-format pipeline cache for zero-copy external overlays.
     pub(crate) external_texture_pipelines:
         Mutex<HashMap<wgpu::TextureFormat, ExternalTexturePipeline>>,
     /// Host producer images staged for Vello's COPY_SRC, straight-alpha image
@@ -857,11 +858,9 @@ impl Renderer {
             ColorLoad::Load => peniko::Color::new([0.0, 0.0, 0.0, 0.0]),
         };
 
-        // Roadmap D1 — if any layer carries a `backdrop_filter`,
-        // pre-render the scene-prefix to a texture, blur it, and
-        // inject a SceneImage covering the layer's bounds so the
-        // layer paints over the blurred backdrop. Falls through to
-        // the no-backdrop fast path when no filters are present.
+        if scene.transforms.iter().any(|t| t.plane().needs_projection()) {
+            return self.render_projected(rast, tc, scene, target_view, clear, scale);
+        }
         let processed = self.preprocess_filters(scene, rast, tc)?;
         let scene_to_render = processed.as_ref().unwrap_or(scene);
 

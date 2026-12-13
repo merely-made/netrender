@@ -1,5 +1,22 @@
 # netrender notes index
 
+## Projected element planes, 2026-12-13
+
+The [perspective plan](2026-12-13_perspective_plan.md) connects Genet's
+live guides and the scene renderer. `paint_list_api::PlaneTransform` maps
+points, inverts on z=0 and clips in homogeneous coordinates. Placement
+translations include the w row. The live Classic, sparse GPU and CPU
+renderers now isolate runs in the same plane and project the result before
+parent compositing. The affine scene path needs no intermediate.
+
+The `projected_plane` test on Windows checks positions of painted rectangles,
+glyphs and images, a device clip, a projected layer clip, painter order,
+opacity, the horizon and a following affine frame. Both GPU paths ran on
+the same RTX 4060 Laptop GPU. The CPU path also checks source residency.
+These are pixel checks, not a performance claim. Portable archival bundles
+retain their existing affine admission; native external overlays and the
+separate WebGL2 adapter are not part of this result.
+
 ## Surface filter graphs, 2026-12-12
 
 [Phase 12](2026-04-30_netrender_design_plan.md) now has a sparse-surface

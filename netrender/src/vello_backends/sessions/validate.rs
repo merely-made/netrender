@@ -74,6 +74,21 @@ pub(in crate::vello_backends) fn scene(
     scene: &Scene,
     limits: SparseResourceLimits,
 ) -> Result<(), SparseSessionError> {
+    validate_input(scene, limits, false)
+}
+
+pub(super) fn before_projection(
+    scene: &Scene,
+    limits: SparseResourceLimits,
+) -> Result<(), SparseSessionError> {
+    validate_input(scene, limits, true)
+}
+
+fn validate_input(
+    scene: &Scene,
+    limits: SparseResourceLimits,
+    projective: bool,
+) -> Result<(), SparseSessionError> {
     if scene.viewport_width == 0 || scene.viewport_height == 0 {
         return Err(invalid(None, "viewport dimensions must be nonzero"));
     }
@@ -95,6 +110,9 @@ pub(in crate::vello_backends) fn scene(
     budget("scene complexity", cost, limits.max_ops)?;
     for transform in &scene.transforms {
         let m = &transform.m;
+        if projective && transform.plane().needs_projection() && finite(m) {
+            continue;
+        }
         if !finite(m)
             || m[2] != 0.0
             || m[3] != 0.0

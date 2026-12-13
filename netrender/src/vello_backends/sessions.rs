@@ -224,8 +224,8 @@ fn paint(op: &SceneOp, key: VariantKey, source: ImageSource) -> sparse::ImagePai
 /// source pixels and expands the far edge to at least one pixel, matching
 /// Classic's crop for this admitted subset; an empty rounded crop is refused.
 /// Unclamped draws sample the whole source with padded edges. Both nearest and
-/// bilinear sampling, device-space rounded clips and 2D affine transforms are
-/// admitted. RGBA tint must be premultiplied (`0 <= RGB <= A <= 1`) and is
+/// bilinear sampling, device-space rounded clips and projected planes are
+/// admitted. Plane scratch uses the session viewport and byte ceilings. RGBA tint must be premultiplied (`0 <= RGB <= A <= 1`) and is
 /// multiplied into derived source pixels. Degenerate or overflowing derived
 /// transforms, filters and registered fragments are refused.
 ///
@@ -305,8 +305,9 @@ impl CpuSession {
     /// sources and caches unchanged. Unused derived variants are released after
     /// successful admission; original sources persist until explicitly removed.
     pub fn render(&mut self, scene: &Scene) -> Result<Pixmap, SparseSessionError> {
-        let plan = self.state.plan(scene, VelloBackend::Cpu)?;
-        let text_plan = self.text.plan(scene)?;
+        let (frame, plan, text_plan) =
+            projected::prepare(&self.state, &self.text, scene, VelloBackend::Cpu)?;
+        let scene = frame.as_ref().map_or(scene, |f| &f.local);
         self.state.hydrate(&plan);
         self.text.commit(&text_plan);
         let paints = plan
@@ -323,38 +324,7 @@ impl CpuSession {
                 )
             })
             .collect();
-        let mut context = vello_cpu::RenderContext::new(
-            scene.viewport_width as u16,
-            scene.viewport_height as u16,
-        );
-        let mut glyph_error = None;
-        sparse::lower_admitted(&mut context, scene, &paints, |context, index, run| {
-            if glyph_error.is_none() {
-                if let Err(error) = self.text.draw(context, scene, run, &text_plan.runs[&index]) {
-                    glyph_error = Some(SparseSessionError::GlyphRender {
-                        op_index: index,
-                        reason: error.to_string(),
-                    });
-                }
-            }
-        });
-        if let Some(error) = glyph_error {
-            return Err(error);
-        }
-        context.flush();
-        if let Some(error) = context.flattening_error() {
-            return Err(SparseSessionError::CurveFlattening {
-                reason: error.to_string(),
-            });
-        }
-        let mut target = Pixmap::new(scene.viewport_width as u16, scene.viewport_height as u16);
-        context
-            .render_checked(&mut target, &mut self.resources)
-            .map_err(|error| SparseSessionError::CurveFlattening {
-                reason: error.to_string(),
-            })?;
-        self.text.maintain();
-        Ok(target)
+        self.paint_planes(scene, frame.as_ref(), &text_plan, paints)
     }
 }
 
@@ -383,6 +353,7 @@ pub struct HybridSession {
     device: wgpu::Device,
     queue: wgpu::Queue,
     renderer: vello_hybrid::Renderer,
+    projection_pipeline: std::sync::OnceLock<wgpu::ComputePipeline>,
     resources: vello_hybrid::Resources,
     text: text::TextState,
 }
@@ -422,6 +393,7 @@ impl HybridSession {
             ),
             device: device.clone(),
             queue: queue.clone(),
+            projection_pipeline: Default::default(),
             renderer,
             resources,
             text: text::TextState::new(text_limits),
@@ -466,8 +438,9 @@ impl HybridSession {
                 reason: "target must match viewport and be a single-mip, single-sample Rgba8Unorm D2 render attachment",
             });
         }
-        let plan = self.state.plan(scene, VelloBackend::Hybrid)?;
-        let text_plan = self.text.plan(scene)?;
+        let (frame, plan, text_plan) =
+            projected::prepare(&self.state, &self.text, scene, VelloBackend::Hybrid)?;
+        let scene = frame.as_ref().map_or(scene, |f| &f.local);
         self.state.hydrate(&plan);
         self.text.commit(&text_plan);
         let mut bindings = vello_hybrid::TextureBindings::new();
@@ -534,43 +507,15 @@ impl HybridSession {
                 )
             })
             .collect();
-        let mut packet =
-            vello_hybrid::Scene::new(scene.viewport_width as u16, scene.viewport_height as u16);
-        let mut glyph_error = None;
-        sparse::lower_admitted(&mut packet, scene, &paints, |context, index, run| {
-            if glyph_error.is_none() {
-                if let Err(error) = self.text.draw(context, scene, run, &text_plan.runs[&index]) {
-                    glyph_error = Some(SparseSessionError::GlyphRender {
-                        op_index: index,
-                        reason: error.to_string(),
-                    });
-                }
-            }
-        });
-        if let Some(error) = glyph_error {
-            return Err(error);
-        }
-        if let Some(error) = packet.flattening_error() {
-            return Err(SparseSessionError::CurveFlattening {
-                reason: error.to_string(),
-            });
-        }
-        let result = self
-            .renderer
-            .render(
-                &packet,
-                &mut self.resources,
-                encoder,
-                vello_hybrid::RenderTarget {
-                    view: &target.create_view(&wgpu::TextureViewDescriptor::default()),
-                    depth_view: None,
-                },
-                &bindings,
-                vello_hybrid::RenderOptions::default(),
-            )
-            .map_err(|error| SparseSessionError::HybridRender(error.to_string()));
-        self.text.maintain();
-        result
+        self.paint_planes(
+            scene,
+            frame.as_ref(),
+            &text_plan,
+            paints,
+            bindings,
+            encoder,
+            target,
+        )
     }
 }
 
@@ -585,5 +530,7 @@ mod webgl;
 pub use webgl::{WebGlSession, WebGlSessionInit, WebGlSessionError, WebGlPreparedFrame};
 
 mod images;
+#[cfg(any(feature = "vello-cpu", feature = "vello-hybrid"))]
+mod projected;
 
 use images::{ImageState, VariantKey};

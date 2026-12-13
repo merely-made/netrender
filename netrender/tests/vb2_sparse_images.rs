@@ -302,6 +302,10 @@ fn source_lifecycle(session: &mut impl Session) {
     let mut matrix = Transform::IDENTITY;
     matrix.m[3] = 0.1;
     image(&mut projective).transform_id = projective.push_transform(matrix);
+    let projected = session.render(&projective).unwrap();
+    assert_eq!(pixel(&projected, 24, 24)[3], 0);
+    // Finite perspective is now admitted, never nonfinite input.
+    projective.transforms.last_mut().unwrap().m[3] = f32::NAN;
     assert!(matches!(
         session.render(&projective),
         Err(SparseSessionError::InvalidScene { .. })

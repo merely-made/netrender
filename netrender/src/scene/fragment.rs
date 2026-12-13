@@ -225,7 +225,7 @@ fn remap_op_ids(op: &mut SceneOp, xf_base: u32, font_base: u32) {
     }
 }
 
-fn op_transform_id_mut(op: &mut SceneOp) -> Option<&mut u32> {
+pub(crate) fn op_transform_id_mut(op: &mut SceneOp) -> Option<&mut u32> {
     match op {
         SceneOp::Rect(r) => Some(&mut r.transform_id),
         SceneOp::Stroke(s) => Some(&mut s.transform_id),

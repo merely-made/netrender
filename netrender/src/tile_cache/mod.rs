@@ -277,6 +277,24 @@ pub(crate) fn world_aabb(local: [f32; 4], transform_id: u32, scene: &Scene) -> [
         local
     } else {
         let t = &scene.transforms[transform_id as usize];
+        if t.plane().needs_projection() {
+            return t
+                .projected_bounds(
+                    local,
+                    [
+                        0.,
+                        0.,
+                        scene.viewport_width as f32,
+                        scene.viewport_height as f32,
+                    ],
+                )
+                .unwrap_or([
+                    f32::INFINITY,
+                    f32::INFINITY,
+                    f32::NEG_INFINITY,
+                    f32::NEG_INFINITY,
+                ]);
+        }
         transformed_aabb(local, t)
     }
 }
