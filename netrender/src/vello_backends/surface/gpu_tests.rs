@@ -259,3 +259,228 @@ fn blur_layer_is_close_to_the_cpu() {
     let diff = parity(&mut r, &[batch]);
     assert!(diff <= 3, "max channel difference {diff}");
 }
+
+#[test]
+fn filter_graph_fanout_composites_on_device() {
+    use graph::*;
+    let Some(mut r) = renderer() else {
+        return;
+    };
+    let full = [0, 0, W, H];
+    let mut g = FilterGraph::new(W, H);
+    assert_eq!(g.push([1, 1], full, false, Effect::Alpha), None);
+    let alpha = g.push([0, 0], full, false, Effect::Alpha).unwrap();
+    let moved = g
+        .push([alpha, alpha], full, false, Effect::Offset([4., 0.]))
+        .unwrap();
+    let flood = g
+        .push([0, 0], full, false, Effect::Flood([0., 1., 0., 1.]))
+        .unwrap();
+    let green = g
+        .push(
+            [flood, moved],
+            full,
+            false,
+            Effect::Composite(Composite::In),
+        )
+        .unwrap();
+    g.push(
+        [0, green],
+        [0, 0, 5, H],
+        false,
+        Effect::Composite(Composite::Over),
+    )
+    .unwrap();
+    let source = SurfaceBatch {
+        items: vec![rect(0., 0., 2., 4., Color::new([1., 0., 0., 1.]))],
+    };
+    let paint = SurfacePaint::Filtered(Arc::new(FilteredSource { source, graph: g }));
+    let batch = SurfaceBatch {
+        items: vec![draw(
+            SurfaceShape::Rect(Rect::new(0., 0., W.into(), H.into())),
+            paint,
+            Affine::IDENTITY,
+        )],
+    };
+    let mut gpu = GpuSurface::new(&r, W, H).unwrap();
+    gpu.apply(&mut r, &batch).unwrap();
+    let bytes = gpu_pixels(&r, &gpu);
+    assert_eq!(&bytes[..4], &[255, 0, 0, 255]);
+    assert_eq!(&bytes[16..24], &[0, 255, 0, 255, 0, 0, 0, 0]);
+    assert_eq!(parity(&mut r, &[batch]), 0);
+}
+
+#[test]
+fn filter_graph_programs_match_cpu() {
+    use graph::*;
+    use graph::Blend::*;
+    use graph::Composite::*;
+    let Some(mut r) = renderer() else { return };
+    let full = [0, 0, W, H];
+    let mut effects = vec![
+        Effect::Copy,
+        Effect::Alpha,
+        Effect::Offset([2.5, -1.5]),
+        Effect::Blur([1.5, 2.1]),
+        Effect::DropShadow {
+            offset: [-3., 1.],
+            sigma: [1., 2.],
+            color: [0.2, 0.8, 0.1, 0.6],
+        },
+        Effect::Matrix(Arc::new([
+            0., 0., 1., 0., 0., 1., 0., 0., 0., 0., 0., 1., 0., 0., 0., 0., 0., 0., 0.5, 0.,
+        ])),
+        Effect::Transfer(Arc::new([
+            Transfer::Table {
+                values: vec![0.2, 0.7, 1.],
+                discrete: false,
+            },
+            Transfer::Gamma(1., 2., 0.1),
+            Transfer::Linear(0.6, 0.1),
+            Transfer::Identity,
+        ])),
+        Effect::Convolve(Arc::new(Kernel {
+            size: [3, 1],
+            target: [1, 0],
+            weights: vec![1., 2., 3.],
+            divisor: 6.,
+            bias: 0.1,
+            edge: 1,
+            preserve_alpha: false,
+        })),
+        Effect::Noise(Noise {
+            frequency: [0.11, 0.17],
+            seed: 3,
+            octaves: 4,
+            stitch: true,
+            fractal: true,
+        }),
+        Effect::Morphology {
+            dilate: true,
+            radius: [1., 2.],
+        },
+        Effect::Morphology {
+            dilate: false,
+            radius: [2., 1.],
+        },
+        Effect::Displace {
+            scale: [5., 3.],
+            channels: [1, 3],
+        },
+        Effect::Tile,
+    ];
+    effects.extend(
+        [
+            Normal, Multiply, Screen, Darken, Lighten, Overlay, ColorDodge, ColorBurn, HardLight,
+            SoftLight, Difference, Exclusion, Hue, Saturation, Color, Luminosity,
+        ]
+        .map(Effect::Blend),
+    );
+    effects.extend(
+        [
+            Over,
+            In,
+            Out,
+            Atop,
+            Xor,
+            Arithmetic([0.1, 0.2, 0.3, 0.4]),
+            Lighter,
+        ]
+        .map(Effect::Composite),
+    );
+    for light in [
+        Light::Distant([15., 55.]),
+        Light::Point([5., 2., 6.]),
+        Light::Spot([4., 3., 10., 8., 6., 1., 2., 80.]),
+    ] {
+        for specular in [true, false] {
+            effects.push(Effect::Lighting(Lighting {
+                specular,
+                scale: 2.,
+                constant: 1.,
+                exponent: 8.,
+                color: [0.8, 0.6, 0.4],
+                light: light.clone(),
+            }));
+        }
+    }
+    for linear in [false, true] {
+        for effect in &effects {
+            let mut graph = FilterGraph::new(W, H);
+            let a = graph
+                .push([0, 0], [1, 1, 20, 18], false, Effect::Copy)
+                .unwrap();
+            let b = graph
+                .push([0, 0], full, false, Effect::Flood([0.8, 0.1, 0.3, 0.7]))
+                .unwrap();
+            graph.push([a, b], full, linear, effect.clone()).unwrap();
+            let source = SurfaceBatch {
+                items: vec![rect(
+                    3.,
+                    2.,
+                    18.,
+                    16.,
+                    super::Color::new([0.2, 0.6, 0.1, 0.8]),
+                )],
+            };
+            let paint = SurfacePaint::Filtered(Arc::new(FilteredSource { source, graph }));
+            let batch = SurfaceBatch {
+                items: vec![draw(
+                    SurfaceShape::Rect(Rect::new(0., 0., W.into(), H.into())),
+                    paint,
+                    Affine::IDENTITY,
+                )],
+            };
+            let d = parity(&mut r, &[batch]);
+            assert!(
+                d <= 2,
+                "{effect:?} linear={linear}: max channel difference {d}"
+            );
+        }
+    }
+}
+
+#[test]
+fn filter_graph_keeps_nested_bitmap_and_clip_on_device() {
+    use graph::*;
+    let Some(mut r) = renderer() else { return };
+    let full = [0, 0, W, H];
+    let image = premultiplied_pixmap(vec![255, 0, 0, 255], 1, 1).unwrap();
+    let batch = |source, graph| {
+        let paint = SurfacePaint::Filtered(Arc::new(FilteredSource { source, graph }));
+        SurfaceBatch {
+            items: vec![draw(
+                SurfaceShape::Rect(Rect::new(0., 0., W.into(), H.into())),
+                paint,
+                Affine::IDENTITY,
+            )],
+        }
+    };
+    let mut inner = FilterGraph::new(W, H);
+    let input = inner
+        .bitmap(image.into(), [0., 0., 10., 10.], [0, 0, 3, 3])
+        .unwrap();
+    inner
+        .push([input; 2], full, false, Effect::Offset([4., 1.]))
+        .unwrap();
+    let mut outer = FilterGraph::new(W, H);
+    outer
+        .push([0; 2], full, false, Effect::Offset([1., 1.]))
+        .unwrap();
+    let nested = batch(batch(SurfaceBatch::default(), inner), outer);
+    let mut target = GpuSurface::new(&r, W, H).unwrap();
+    target.apply(&mut r, &nested).unwrap();
+    let data = gpu_pixels(&r, &target);
+    for y in 0..H {
+        for x in 0..W {
+            let at = ((y * W + x) * 4) as usize;
+            let expected = if (5..8).contains(&x) && (2..5).contains(&y) {
+                [255, 0, 0, 255]
+            } else {
+                [0; 4]
+            };
+            assert_eq!(&data[at..at + 4], &expected, "{x},{y}");
+        }
+    }
+    assert_eq!(parity(&mut r, &[nested]), 0);
+}

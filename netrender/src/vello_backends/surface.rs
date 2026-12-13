@@ -34,6 +34,8 @@ use vello_sparse_common::{
 /// Premultiplied RGBA8 pixels shared by surfaces and image paints.
 pub type SurfacePixmap = Pixmap;
 
+pub mod graph;
+
 /// One ordered list of additions to a surface.
 #[derive(Debug, Clone, Default)]
 pub struct SurfaceBatch {
@@ -74,6 +76,7 @@ pub enum SurfacePaint {
     Solid(Color),
     Gradient(Gradient),
     Image(SurfaceImage),
+    Filtered(Arc<graph::FilteredSource>),
 }
 
 #[derive(Debug, Clone)]
@@ -281,18 +284,23 @@ pub(crate) fn check_region(
 }
 
 #[cfg(feature = "vello-cpu")]
-mod record;
-#[cfg(feature = "vello-cpu")]
 mod cpu;
 #[cfg(feature = "vello-cpu")]
+mod record;
+#[cfg(feature = "vello-cpu")]
 pub use cpu::CpuSurface;
-#[cfg(all(test, feature = "vello-cpu"))]
-mod tests;
 #[cfg(all(feature = "vello-cpu", feature = "vello-hybrid"))]
 mod gpu;
 #[cfg(all(feature = "vello-cpu", feature = "vello-hybrid"))]
 mod readback;
+#[cfg(all(test, feature = "vello-cpu"))]
+mod tests;
 #[cfg(all(feature = "vello-cpu", feature = "vello-hybrid"))]
 pub use gpu::{GpuSurface, GpuSurfaceRenderer};
-#[cfg(all(test, feature = "vello-cpu", feature = "vello-hybrid", not(target_arch = "wasm32")))]
+#[cfg(all(
+    test,
+    feature = "vello-cpu",
+    feature = "vello-hybrid",
+    not(target_arch = "wasm32")
+))]
 mod gpu_tests;

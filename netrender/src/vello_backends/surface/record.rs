@@ -41,6 +41,7 @@ pub(super) trait Recorder {
     fn flush(&mut self);
     fn failed(&self) -> bool;
     fn size(&self) -> (u16, u16);
+    fn filtered(&self, source: &Arc<super::graph::FilteredSource>) -> ImageSource;
     /// How this renderer samples an image paint's pixels.
     fn image_source(&mut self, pixels: &Arc<SurfacePixmap>) -> ImageSource;
     /// The retained pixels as an image, when this recording has them.
@@ -166,6 +167,13 @@ fn draw_item(rec: &mut impl Recorder, draw: &SurfaceDraw) {
     let paint = match &draw.paint {
         SurfacePaint::Solid(color) => PaintType::Solid(*color),
         SurfacePaint::Gradient(gradient) => PaintType::Gradient(gradient.clone()),
+        SurfacePaint::Filtered(source) => PaintType::Image(image(
+            rec.filtered(source),
+            Extend::Pad,
+            Extend::Pad,
+            ImageQuality::Low,
+            1.,
+        )),
         SurfacePaint::Image(img) => {
             let source = rec.image_source(&img.pixels);
             PaintType::Image(image(
@@ -296,4 +304,28 @@ fn image(
             alpha,
         },
     }
+}
+
+/// A shadow and its foreground can reference the same isolated source.
+/// Resolve it once, before borrowing the renderer for the enclosing scene.
+pub(super) fn prepare<T>(
+    items: &[SurfaceItem],
+    mut render: impl FnMut(&super::graph::FilteredSource, usize) -> Result<T, super::SurfaceError>,
+) -> Result<std::collections::HashMap<usize, T>, super::SurfaceError> {
+    let mut ready = std::collections::HashMap::new();
+    for item in items {
+        if let SurfaceItem::Draw(SurfaceDraw {
+            paint: SurfacePaint::Filtered(source),
+            ..
+        }) = item
+        {
+            let index = ready.len();
+            if let std::collections::hash_map::Entry::Vacant(e) =
+                ready.entry(Arc::as_ptr(source) as usize)
+            {
+                e.insert(render(source, index)?);
+            }
+        }
+    }
+    Ok(ready)
 }

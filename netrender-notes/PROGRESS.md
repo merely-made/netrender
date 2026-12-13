@@ -1,5 +1,26 @@
 # netrender notes index
 
+## Surface filter graphs, 2026-12-12
+
+[Phase 12](2026-04-30_netrender_design_plan.md) now has a sparse-surface
+executor. The host supplies an isolated source batch, resolved device-space
+bounds and typed operations in `surface::graph::FilterGraph`. Earlier-result
+indices represent edges, not a list of deferred lookups. Node zero is the
+source. Validation precedes execution and a rejected operation rolls back
+any partial expansion. The last node is the output. Backwards liveness
+removes unused passes and releases intermediates after the last consumer.
+
+Both surface backends consume the same program. CPU evaluates the reference
+pixels. GPU records the source with the shared renderer, binds parent
+textures directly to a cached compute pipeline and exposes the result as
+an external texture to the paint recorder. A foreground and shadow in a
+segment share their source. Reused targets are overwritten outside the
+new clip, too. Scratch storage is full-surface RGBA8, pooled within the
+graph. Precision, off-surface input and the cost of large Gaussian radii
+remain limits. This is the surface graph, not a change to Classic tiles.
+The client owns URL resolution, color inheritance, origin checks and SVG
+lengths (see `genet/design_docs/2026-12-07_canvas_2d_offscreen_plan.md`).
+
 ## Classic glyph tiling, 2026-11-03
 
 Tile lowering selects glyphs by unhinted outline bounds at the run's variation location, with a physical-pixel margin and scale-sensitive cache invalidation. Unknown and color font bounds remain conservative, and scenes with filters retain complete runs. Tile membership also uses outline bounds so overhang is not lost before lowering. The provider family is pinned to Vello `b4a53486` for typed allocation failure and conservative resolved-clip blend-buffer sizing.

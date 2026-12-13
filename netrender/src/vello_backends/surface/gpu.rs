@@ -36,7 +36,8 @@ const FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Unorm;
 /// one device.
 pub struct GpuSurfaceRenderer {
     device: wgpu::Device,
-    queue: wgpu::Queue,
+    pub(super) queue: wgpu::Queue,
+    pub(super) filters: Option<wgpu::ComputePipeline>,
     renderer: Renderer,
     resources: Resources,
     scene: vello_hybrid::Scene,
@@ -62,6 +63,7 @@ impl GpuSurfaceRenderer {
         Self {
             device: device.clone(),
             queue: queue.clone(),
+            filters: None,
             renderer,
             resources,
             scene: vello_hybrid::Scene::new(1, 1),
@@ -163,11 +165,19 @@ impl GpuSurface {
         r: &mut GpuSurfaceRenderer,
         batch: &SurfaceBatch,
     ) -> Result<SurfaceReport, SurfaceError> {
+        self.apply_at(r, batch, 0)
+    }
+    pub(super) fn apply_at(
+        &mut self,
+        r: &mut GpuSurfaceRenderer,
+        batch: &SurfaceBatch,
+        depth: u32,
+    ) -> Result<SurfaceReport, SurfaceError> {
         check_balanced(batch)?;
         let mut report = SurfaceReport::default();
         for range in record::segments(batch) {
             let start = range.start;
-            let segment = self.apply_segment(r, &batch.items[range])?;
+            let segment = self.apply_segment(r, &batch.items[range], depth)?;
             report.backdrop |= segment.backdrop;
             report
                 .refused
@@ -180,10 +190,16 @@ impl GpuSurface {
         &mut self,
         r: &mut GpuSurfaceRenderer,
         items: &[SurfaceItem],
+        depth: u32,
     ) -> Result<SurfaceReport, SurfaceError> {
+        let ready = record::prepare(items, |source, index| {
+            let id = TextureId(u64::MAX - 1 - index as u64);
+            Ok((id, source.render_gpu(r, self.width, self.height, depth)?))
+        })?;
         let reads = reads_backdrop_at_root(items);
         r.scene.reset_and_resize(self.width, self.height);
         let mut rec = GpuRecorder {
+            ready: &ready,
             scene: &mut r.scene,
             images: Vec::new(),
             reads,
@@ -216,6 +232,9 @@ impl GpuSurface {
             kept.insert(key, (pixels.clone(), texture));
         }
         self.images = kept;
+        for (id, texture) in ready.values() {
+            bindings.insert(*id, texture.create_view(&Default::default()));
+        }
         if reads {
             bindings.insert(BACKDROP, self.front.create_view(&Default::default()));
         }
@@ -341,6 +360,7 @@ impl GpuSurface {
 /// The GPU scene as a recorder: images bind as external textures in the
 /// order the recording first meets them.
 struct GpuRecorder<'a> {
+    ready: &'a std::collections::HashMap<usize, (TextureId, wgpu::Texture)>,
     scene: &'a mut vello_hybrid::Scene,
     images: Vec<Arc<SurfacePixmap>>,
     reads: bool,
@@ -392,6 +412,10 @@ impl Recorder for GpuRecorder<'_> {
     }
     fn size(&self) -> (u16, u16) {
         (self.scene.width(), self.scene.height())
+    }
+    fn filtered(&self, source: &Arc<super::graph::FilteredSource>) -> ImageSource {
+        let held = &self.ready[&(Arc::as_ptr(source) as usize)];
+        ImageSource::external_texture(held.0, TextureRegion::Full, true)
     }
     fn image_source(&mut self, pixels: &Arc<SurfacePixmap>) -> ImageSource {
         let index = match self.images.iter().position(|p| Arc::ptr_eq(p, pixels)) {

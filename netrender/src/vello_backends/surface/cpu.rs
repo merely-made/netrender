@@ -97,11 +97,18 @@ impl CpuSurface {
     /// copy cannot be allocated, `Unflattenable` when a segment still fails
     /// after refusals. Nothing of that segment is drawn; earlier segments stay.
     pub fn apply(&mut self, batch: &SurfaceBatch) -> Result<SurfaceReport, SurfaceError> {
+        self.apply_at(batch, 0)
+    }
+    pub(super) fn apply_at(
+        &mut self,
+        batch: &SurfaceBatch,
+        depth: u32,
+    ) -> Result<SurfaceReport, SurfaceError> {
         check_balanced(batch)?;
         let mut report = SurfaceReport::default();
         for range in record::segments(batch) {
             let start = range.start;
-            let segment = self.apply_segment(&batch.items[range])?;
+            let segment = self.apply_segment(&batch.items[range], depth)?;
             report.backdrop |= segment.backdrop;
             report
                 .refused
@@ -110,7 +117,14 @@ impl CpuSurface {
         Ok(report)
     }
 
-    fn apply_segment(&mut self, items: &[SurfaceItem]) -> Result<SurfaceReport, SurfaceError> {
+    fn apply_segment(
+        &mut self,
+        items: &[SurfaceItem],
+        depth: u32,
+    ) -> Result<SurfaceReport, SurfaceError> {
+        let ready = record::prepare(items, |source, _| {
+            source.render_cpu(self.width(), self.height(), depth)
+        })?;
         let backdrop = if reads_backdrop_at_root(items) {
             Some(Arc::new(self.backdrop_copy()?))
         } else {
@@ -118,6 +132,7 @@ impl CpuSurface {
         };
         let reads = backdrop.is_some();
         let mut rec = CpuRecorder {
+            ready: &ready,
             context: &mut self.context,
             backdrop,
         };
@@ -219,6 +234,7 @@ impl CpuSurface {
 
 /// The CPU context as a recorder: images sample their pixmaps directly.
 struct CpuRecorder<'a> {
+    ready: &'a std::collections::HashMap<usize, Arc<SurfacePixmap>>,
     context: &'a mut RenderContext,
     backdrop: Option<Arc<SurfacePixmap>>,
 }
@@ -271,6 +287,10 @@ impl Recorder for CpuRecorder<'_> {
     }
     fn size(&self) -> (u16, u16) {
         (self.context.width(), self.context.height())
+    }
+    fn filtered(&self, source: &Arc<super::graph::FilteredSource>) -> ImageSource {
+        let held = &self.ready[&(Arc::as_ptr(source) as usize)];
+        ImageSource::Pixmap(held.clone())
     }
     fn image_source(&mut self, pixels: &Arc<SurfacePixmap>) -> ImageSource {
         ImageSource::Pixmap(pixels.clone())
