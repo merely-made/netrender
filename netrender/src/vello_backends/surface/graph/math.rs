@@ -29,7 +29,7 @@ pub(super) fn transfer(mut p: &[f32], a: Pixel) -> Pixel {
     }))
 }
 pub(super) fn noise(p: &[f32], x: f32, y: f32) -> Pixel {
-    let mut q = [x * p[0], y * p[1]];
+    let mut q = [(x + p[2310]) * p[0], (y + p[2311]) * p[1]];
     let mut period = [p[4], p[5]];
     let mut sum = [0.; 4];
     let mut weight = 1.;
@@ -37,11 +37,11 @@ pub(super) fn noise(p: &[f32], x: f32, y: f32) -> Pixel {
         let index = |d: usize, i: usize| {
             let mut v = q[d].floor() + i as f32;
             if period[d] > 0. {
-                v %= period[d];
+                v = v.rem_euclid(period[d]);
             }
-            (v % 256.) as usize
+            v.rem_euclid(256.) as usize & 255
         };
-        let [u, v] = q.map(f32::fract);
+        let [u, v] = q.map(|t| t - t.floor());
         let interp = |a: f32, b: f32, t: f32| a + (b - a) * t * t * (3. - 2. * t);
         for (c, s) in sum.iter_mut().enumerate() {
             let dot = |i, j| {

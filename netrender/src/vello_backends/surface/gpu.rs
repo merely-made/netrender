@@ -194,7 +194,7 @@ impl GpuSurface {
     ) -> Result<SurfaceReport, SurfaceError> {
         let ready = record::prepare(items, |source, index| {
             let id = TextureId(u64::MAX - 1 - index as u64);
-            Ok((id, source.render_gpu(r, self.width, self.height, depth)?))
+            Ok((id, source.render_gpu(r, depth)?))
         })?;
         let reads = reads_backdrop_at_root(items);
         r.scene.reset_and_resize(self.width, self.height);

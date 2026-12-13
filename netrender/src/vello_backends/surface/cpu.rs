@@ -122,9 +122,7 @@ impl CpuSurface {
         items: &[SurfaceItem],
         depth: u32,
     ) -> Result<SurfaceReport, SurfaceError> {
-        let ready = record::prepare(items, |source, _| {
-            source.render_cpu(self.width(), self.height(), depth)
-        })?;
+        let ready = record::prepare(items, |source, _| source.render_cpu(depth))?;
         let backdrop = if reads_backdrop_at_root(items) {
             Some(Arc::new(self.backdrop_copy()?))
         } else {

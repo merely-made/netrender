@@ -48,11 +48,9 @@ fn convert(c: Pixel, linear: bool) -> Pixel {
 impl FilteredSource {
     pub(in super::super) fn render_cpu(
         &self,
-        w: u16,
-        h: u16,
         depth: u32,
     ) -> Result<Arc<SurfacePixmap>, SurfaceError> {
-        self.check(w, h, depth)?;
+        let (w, h) = self.size(depth)?;
         let raster = |batch: &super::SurfaceBatch| {
             let mut target = CpuSurface::new(w.into(), h.into())?;
             if !target.apply_at(batch, depth + 1)?.refused.is_empty() {

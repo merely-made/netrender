@@ -132,6 +132,7 @@ pub struct FilteredSource {
 #[derive(Clone, Debug)]
 pub struct FilterGraph {
     extent: Bounds,
+    origin: [i32; 2],
     passes: Vec<Pass>,
 }
 
@@ -151,7 +152,14 @@ enum Op {
 /// the isolated source; the last appended result is the graph's output.
 impl FilterGraph {
     pub fn new(width: u32, height: u32) -> Self {
+        Self::at(width, height, [0; 2])
+    }
+    /// A scratch raster may include pixels outside the destination. Bounds
+    /// and geometry use texture coordinates. The device-space origin keeps
+    /// procedural effects and light positions stable when padding changes.
+    pub fn at(width: u32, height: u32, origin: [i32; 2]) -> Self {
         Self {
+            origin,
             extent: [0, 0, width, height],
             passes: vec![],
         }
@@ -212,6 +220,7 @@ impl FilterGraph {
         effect: Effect,
     ) -> Option<usize> {
         let full = self.extent;
+        let origin = self.origin.map(|v| v as f32);
         let bit = |b| if b { 1. } else { 0. };
         let mut pass = |inputs: [usize; 2], clip: Bounds, tag: u8, args: &[f32]| {
             let from = self.bounds(inputs[0])?;
@@ -270,7 +279,11 @@ impl FilterGraph {
                 args.extend(&k.weights);
                 pass(unary, bounds, 8, &args)
             }
-            Effect::Noise(n) => pass([0, 0], bounds, 9, &n.params(bounds)),
+            Effect::Noise(n) => {
+                let mut args = n.params(bounds);
+                args.extend(origin);
+                pass([0, 0], bounds, 9, &args)
+            }
             Effect::Composite(c) => {
                 use Composite::*;
                 let mut args = [0.; 5];
@@ -309,11 +322,17 @@ impl FilterGraph {
                         args.push(0.);
                         args.extend(v);
                     }
-                    Light::Point(v) => {
+                    Light::Point(mut v) => {
+                        v[0] -= origin[0];
+                        v[1] -= origin[1];
                         args.push(1.);
                         args.extend(v);
                     }
-                    Light::Spot(v) => {
+                    Light::Spot(mut v) => {
+                        for i in [0, 3] {
+                            v[i] -= origin[0];
+                            v[i + 1] -= origin[1];
+                        }
                         args.push(2.);
                         args.extend(v);
                     }
@@ -386,14 +405,14 @@ impl FilterGraph {
 
 #[cfg(feature = "vello-cpu")]
 impl FilteredSource {
-    fn check(&self, w: u16, h: u16, depth: u32) -> Result<(), SurfaceError> {
-        if self.graph.extent != [0, 0, w.into(), h.into()] || depth >= 64 {
+    fn size(&self, depth: u32) -> Result<(u16, u16), SurfaceError> {
+        if depth >= 64 {
             return Err(SurfaceError::Unsupported {
                 item: 0,
-                reason: "invalid filter extent or nesting",
+                reason: "invalid filter nesting",
             });
         }
-        Ok(())
+        super::surface_size(self.graph.extent[2], self.graph.extent[3])
     }
 }
 

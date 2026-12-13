@@ -484,3 +484,40 @@ fn filter_graph_keeps_nested_bitmap_and_clip_on_device() {
     }
     assert_eq!(parity(&mut r, &[nested]), 0);
 }
+
+#[test]
+fn padded_graph_samples_outside_destination_and_preserves_device_coordinates() {
+    use graph::*;
+    let Some(mut r) = renderer() else { return };
+    let run = |r: &mut GpuSurfaceRenderer, pad: u32, op: Effect| {
+        let mut graph = FilterGraph::at(W + pad, H, [-(pad as i32), 0]);
+        graph.push([0; 2], [0, 0, W + pad, H], false, op).unwrap();
+        let source = SurfaceBatch {
+            items: vec![rect(0., 0., 3., 3., Color::new([1., 0., 0., 1.]))],
+        };
+        let paint = SurfacePaint::Filtered(Arc::new(FilteredSource { source, graph }));
+        let batch = SurfaceBatch {
+            items: vec![SurfaceItem::Draw(SurfaceDraw {
+                shape: SurfaceShape::Rect(Rect::new(0., 0., W.into(), H.into())),
+                transform: Affine::IDENTITY,
+                paint_transform: Affine::translate((-f64::from(pad), 0.)),
+                paint,
+            })],
+        };
+        assert!(parity(r, std::slice::from_ref(&batch)) <= 2);
+        let mut gpu = GpuSurface::new(r, W, H).unwrap();
+        gpu.apply(r, &batch).unwrap();
+        gpu_pixels(r, &gpu)
+    };
+    let moved = run(&mut r, 7, Effect::Offset([9., 0.]));
+    assert_eq!(&moved[4..12], &[0, 0, 0, 0, 255, 0, 0, 255]);
+    let noise = Effect::Noise(Noise {
+        frequency: [0.2, 0.35],
+        seed: 12,
+        octaves: 3,
+        stitch: false,
+        fractal: true,
+    });
+    let direct = run(&mut r, 0, noise.clone());
+    assert_eq!(run(&mut r, 7, noise), direct);
+}

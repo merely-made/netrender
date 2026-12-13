@@ -15,9 +15,12 @@ pixels. GPU records the source with the shared renderer, binds parent
 textures directly to a cached compute pipeline and exposes the result as
 an external texture to the paint recorder. A foreground and shadow in a
 segment share their source. Reused targets are overwritten outside the
-new clip, too. Scratch storage is full-surface RGBA8, pooled within the
-graph. Precision, off-surface input and the cost of large Gaussian radii
-remain limits. This is the surface graph, not a change to Classic tiles.
+new clip, too. Scratch storage is RGBA8, pooled within the graph. Each graph owns
+its extent, independent of the destination. The caller translates its
+isolated batch into that raster and supplies the origin to `FilterGraph::at`
+for procedural noise and light sources. This preserves input outside the
+destination. A padded offset and a noise field cropped at two origins
+match on the CPU and GPU. Precision and large Gaussian radii remain limits. This is the surface graph, not a change to Classic tiles.
 The client owns URL resolution, color inheritance, origin checks and SVG
 lengths (see `genet/design_docs/2026-12-07_canvas_2d_offscreen_plan.md`).
 

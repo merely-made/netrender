@@ -195,8 +195,8 @@ fn convolve(q: vec2i) -> vec4f {
 // gradients. Hash once per corner for all four independent color channels.
 fn lattice_index(cell: f32, period: f32) -> u32 {
     var v = cell;
-    if period > 0.0 { v = v % period; }
-    return u32(v % 256.0) & 255u;
+    if period > 0.0 { v = v % period; if v < 0.0 { v += period; } }
+    return u32(i32(v % 256.0)) & 255u;
 }
 
 fn gradient_dot(x: u32, y: u32, delta: vec2f) -> vec4f {
@@ -211,8 +211,8 @@ fn gradient_dot(x: u32, y: u32, delta: vec2f) -> vec4f {
 }
 
 fn turbulence(q: vec2i) -> vec4f {
-    if arrayLength(&p) < 2320u { return vec4f(0.0); }
-    var pos = (vec2f(q) + 0.5) * vec2f(p[10], p[11]);
+    if arrayLength(&p) < 2322u { return vec4f(0.0); }
+    var pos = (vec2f(q) + vec2f(p[2320], p[2321]) + 0.5) * vec2f(p[10], p[11]);
     let octaves = min(u32(p[12]), 24u);
     let fractal = p[13] != 0.0;
     var period = vec2f(p[14], p[15]);

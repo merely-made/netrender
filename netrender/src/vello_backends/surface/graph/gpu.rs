@@ -39,11 +39,9 @@ impl FilteredSource {
     pub(in super::super) fn render_gpu(
         &self,
         r: &mut GpuSurfaceRenderer,
-        w: u16,
-        h: u16,
         depth: u32,
     ) -> Result<wgpu::Texture, SurfaceError> {
-        self.check(w, h, depth)?;
+        let (w, h) = self.size(depth)?;
         let mut raster = |batch: &super::SurfaceBatch| {
             let mut surface = GpuSurface::new(r, w.into(), h.into())?;
             let report = surface.apply_at(r, batch, depth + 1)?;
