@@ -8,8 +8,7 @@ use crate::{
 use skrifa::{FontRef, MetadataProvider};
 use std::sync::Arc;
 
-const BOX_FONT: &[u8] =
-    include_bytes!("../../../../tests/fixtures/vb3_fonts/variabletest_box.ttf");
+const BOX_FONT: &[u8] = include_bytes!("../../../../tests/fixtures/vb3_fonts/variabletest_box.ttf");
 fn fixture() -> Scene {
     let mut scene = Scene::new(128, 128);
     let id = scene.push_font(FontBlob {
