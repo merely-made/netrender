@@ -18,7 +18,7 @@ holders = [
 
 [[duplicate]]
 crate = "block-buffer"
-copies = ["0.10.4 from crates.io", "0.12.2 from crates.io"]
+copies = ["0.10.4 from crates.io", "0.12.3 from crates.io"]
 holders = [
   { holds = "0.10.4", holder = "digest 0.10.7", class = "goes with it" },
 ]
@@ -27,7 +27,7 @@ holders = [
 crate = "cpufeatures"
 copies = ["0.2.17 from crates.io", "0.3.2 from crates.io"]
 holders = [
-  { holds = "0.2.17", holder = "keccak 0.1.6", class = "drops it", newer = "0.2.3" },
+  { holds = "0.2.17", holder = "keccak 0.1.6", class = "drops it", newer = "0.2.4" },
 ]
 
 [[duplicate]]
