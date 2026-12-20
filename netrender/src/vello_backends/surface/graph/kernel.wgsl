@@ -1,13 +1,6 @@
-// Copyright 2026 Mark Alan Boykin
-// SPDX-License-Identifier: MPL-2.0
-
-// One dispatched filter primitive (one axis for separable filters). Surfaces
-// hold premultiplied sRGB. Work in the primitive's interpolation space, and
-// unpremultiply only for the formulas defined on straight color channels.
 @group(0) @binding(0) var src: texture_2d<f32>;
 @group(0) @binding(1) var other: texture_2d<f32>;
 @group(0) @binding(2) var dst: texture_storage_2d<rgba8unorm, write>;
-// opcode, linearRGB, output clip, input bounds, primitive-specific data.
 @group(0) @binding(3) var<storage, read> p: array<f32>;
 
 fn straight(c: vec4f) -> vec4f {
@@ -42,8 +35,6 @@ fn read_pixel(tex: texture_2d<f32>, q: vec2i) -> vec4f {
     return vec4f(to_working(straight(c).rgb) * c.a, c.a);
 }
 
-// Integer locations are texel centers. Test the footprint before converting
-// to integer, since authored offsets can exceed the entire surface.
 fn bilinear(q: vec2f) -> vec4f {
     if any(q <= vec2f(-1.0)) || any(q >= vec2f(textureDimensions(src))) { return vec4f(0.0); }
     let i = vec2i(floor(q));
@@ -67,7 +58,6 @@ fn gaussian(q: vec2i) -> vec4f {
     let radius = i32(min(ceil(3.0 * sigma), 3.0 * f32(max(size.x, size.y))));
     var sum = read_pixel(src, q);
     var total = 1.0;
-    // Include the weight of transparent taps in the denominator.
     for (var i = 1; i <= radius; i++) {
         let d = f32(i) / sigma;
         let w = exp(-0.5 * d * d);
@@ -191,8 +181,6 @@ fn convolve(q: vec2i) -> vec4f {
     return vec4f(rgb + bias * alpha, alpha);
 }
 
-// feTurbulence: a seeded permutation followed by four planes of 2D
-// gradients. Hash once per corner for all four independent color channels.
 fn lattice_index(cell: f32, period: f32) -> u32 {
     var v = cell;
     if period > 0.0 { v = v % period; if v < 0.0 { v += period; } }
@@ -249,7 +237,6 @@ fn composite(a: vec4f, b: vec4f) -> vec4f {
     }
 }
 
-// Blend functions accept straight backdrop and source, in that order.
 fn hard_light(b: f32, s: f32) -> f32 {
     if s <= 0.5 { return 2.0 * b * s; }
     return 1.0 - 2.0 * (1.0 - b) * (1.0 - s);
@@ -329,8 +316,6 @@ fn unit_vector(v: vec3f) -> vec3f {
     return normalize(v);
 }
 
-// SVG's Sobel factor is 1/4 in the interior. At an edge, omit
-// missing rows and double a one-sided difference in the other axis.
 fn slope(q: vec2i, axis: vec2i) -> f32 {
     let lo = bounds_lo();
     let hi = bounds_hi();
@@ -384,7 +369,6 @@ fn lighting(q: vec2i) -> vec4f {
     if specular {
         let halfway = unit_vector(light + vec3f(0.0, 0.0, 1.0));
         let factor = pow(saturate(dot(normal, halfway)), p[13]);
-        // SVG defines specular RGB as already associated with max(R,G,B).
         let rgb = saturate(color * (intensity * factor));
         return vec4f(rgb, highest(rgb));
     }
@@ -426,9 +410,7 @@ fn main(@builtin(global_invocation_id) id: vec3u) {
     let q = vec2i(id.xy);
     let lo = vec2i(i32(p[2]), i32(p[3]));
     let hi = vec2i(i32(p[4]), i32(p[5]));
-    // Every texel is overwritten, even when reusing a larger previous clip.
     var color = vec4f(0.0);
     if all(q >= lo) && all(q < hi) { color = to_storage(evaluate(q)); }
-    // Match scalar RGBA8 rounding at half-integers before UNORM conversion.
     textureStore(dst, q, floor(color * 255.0 + 0.5) / 255.0);
 }

@@ -1,8 +1,3 @@
-// Copyright 2026 Mark Alan Boykin
-// SPDX-License-Identifier: MPL-2.0
-
-//! Renderer-owned image DAGs. A paint isolates its source on the destination
-//! backend. Indices name earlier passes, so cycles cannot enter the executor.
 use super::{SurfaceBatch, SurfaceError, SurfacePixmap};
 use std::sync::Arc;
 #[cfg(feature = "vello-cpu")]
@@ -11,7 +6,6 @@ mod cpu;
 pub(super) mod gpu;
 mod noise;
 
-/// Half-open device pixel bounds.
 pub type Bounds = [u32; 4];
 
 #[derive(Debug, Clone, PartialEq)]
@@ -91,8 +85,6 @@ pub enum Blend {
     Luminosity,
 }
 
-/// All colors unassociated sRGB. Operators read premultiplied pixels,
-/// unassociating for color operations and converting at pass boundaries.
 #[derive(Debug, Clone)]
 pub enum Effect {
     Copy,
@@ -148,15 +140,10 @@ enum Op {
     Bitmap(Arc<SurfacePixmap>, [f32; 4], Bounds),
 }
 
-/// The caller supplies resolved bounds, space and input edges. Index zero is
-/// the isolated source; the last appended result is the graph's output.
 impl FilterGraph {
     pub fn new(width: u32, height: u32) -> Self {
         Self::at(width, height, [0; 2])
     }
-    /// A scratch raster may include pixels outside the destination. Bounds
-    /// and geometry use texture coordinates. The device-space origin keeps
-    /// procedural effects and light positions stable when padding changes.
     pub fn at(width: u32, height: u32, origin: [i32; 2]) -> Self {
         Self {
             origin,
@@ -197,7 +184,6 @@ impl FilterGraph {
         self.passes.push(Pass { inputs, bounds, op });
         Some(self.output())
     }
-    /// Returns None on invalid geometry, parameters or forward references.
     pub fn push(
         &mut self,
         inputs: [usize; 2],
@@ -362,8 +348,6 @@ impl FilterGraph {
             }
         }
     }
-    // Keep fan-out alive until its last read. Dead producers need neither
-    // dispatch nor texture. Scratch can be reused only after the pass.
     fn execute<T>(
         &self,
         source: T,

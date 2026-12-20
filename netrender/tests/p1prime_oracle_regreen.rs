@@ -1,28 +1,3 @@
-// Copyright 2026 Mark Alan Boykin
-// This Source Code Form is subject to the terms of the Mozilla Public
-// License, v. 2.0. If a copy of the MPL was not distributed with this
-// file, You can obtain one at https://mozilla.org/MPL/2.0/.
-// SPDX-License-Identifier: MPL-2.0
-
-//! Phase 1' completion — re-green selected existing oracles through
-//! the vello path.
-//!
-//! The Phase 1' goal in the rasterizer plan §12 says: "Receipt:
-//! oracle smoke green through `VelloRasterizer`." This file delivers
-//! that receipt against the simplest existing oracles: full-canvas
-//! opaque rects from the Phase 2 set, where the existing pipeline
-//! and vello converge byte-exactly (no alpha blend, no AA on
-//! axis-aligned rects).
-//!
-//! The PNGs in `tests/oracle/p2/` were captured from the existing
-//! batched WGSL pipeline, which renders to `Rgba8UnormSrgb` and
-//! sRGB-encodes-on-store at the hardware level. The vello path
-//! renders to `Rgba8Unorm` storage with sRGB-encoded bytes inside
-//! (per p1prime_01-03 receipts). For **opaque primary-color rects**
-//! the output bytes coincide: sRGB(1.0) at endpoints is identity,
-//! and no alpha blending takes place. Mid-tone alpha cases would
-//! diverge (linear-light blend vs sRGB-encoded blend) and are not
-//! covered here — those are Phase 7' / 9' work.
 #![cfg(feature = "classic-vello")]
 
 use std::path::{Path, PathBuf};
@@ -123,11 +98,6 @@ fn render_scene_through_vello(scene: &Scene) -> Vec<u8> {
     wgpu_device.read_rgba8_texture(&target, scene.viewport_width, scene.viewport_height)
 }
 
-/// Diff against an existing oracle PNG and count pixels that differ
-/// by more than `tol` on any channel. Within-tol mismatches are
-/// counted but not failures — the existing oracles were captured
-/// from the batched WGSL path, which can differ from vello in the
-/// last bit on edge pixels even for nominally identical scenes.
 fn assert_matches_oracle(name: &str, actual: &[u8], tol: u8) {
     let oracle_path = oracle_dir().join(format!("{name}.png"));
     let (ow, oh, oracle) = read_png(&oracle_path);
@@ -160,8 +130,6 @@ fn assert_matches_oracle(name: &str, actual: &[u8], tol: u8) {
     );
 }
 
-/// Single full-canvas opaque red rect. Both pipelines produce
-/// (255, 0, 0, 255) in every pixel.
 #[test]
 fn p1prime_oracle_p2_01_solid_red() {
     let mut scene = Scene::new(DIM, DIM);
@@ -170,7 +138,6 @@ fn p1prime_oracle_p2_01_solid_red() {
     assert_matches_oracle("p2_01_solid_red", &actual, 0);
 }
 
-/// Single full-canvas opaque blue rect.
 #[test]
 fn p1prime_oracle_p2_02_solid_blue() {
     let mut scene = Scene::new(DIM, DIM);
@@ -179,7 +146,6 @@ fn p1prime_oracle_p2_02_solid_blue() {
     assert_matches_oracle("p2_02_solid_blue", &actual, 0);
 }
 
-/// Single full-canvas opaque white rect.
 #[test]
 fn p1prime_oracle_p2_03_solid_white() {
     let mut scene = Scene::new(DIM, DIM);
@@ -188,9 +154,6 @@ fn p1prime_oracle_p2_03_solid_white() {
     assert_matches_oracle("p2_03_solid_white", &actual, 0);
 }
 
-/// Red full-canvas with a 128×128 blue overlay in the top-left.
-/// Both rects opaque; blue simply overwrites red where they overlap.
-/// No alpha blend happens so byte-exact match is expected.
 #[test]
 fn p1prime_oracle_p2_04_blue_over_red() {
     let mut scene = Scene::new(DIM, DIM);
@@ -200,7 +163,6 @@ fn p1prime_oracle_p2_04_blue_over_red() {
     assert_matches_oracle("p2_04_blue_over_red", &actual, 0);
 }
 
-/// Four 128×128 quadrants (red, green, blue, white).
 #[test]
 fn p1prime_oracle_p2_05_four_quadrants() {
     let mut scene = Scene::new(DIM, DIM);

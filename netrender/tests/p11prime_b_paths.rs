@@ -1,17 +1,3 @@
-// Copyright 2026 Mark Alan Boykin
-// This Source Code Form is subject to the terms of the Mozilla Public
-// License, v. 2.0. If a copy of the MPL was not distributed with this
-// file, You can obtain one at https://mozilla.org/MPL/2.0/.
-// SPDX-License-Identifier: MPL-2.0
-
-//! Phase 11b' — arbitrary path fills + strokes (`SceneShape`).
-//!
-//! Receipts:
-//!   p11b_01_filled_triangle      — closed triangle filled red
-//!   p11b_02_stroked_arrow        — open polyline stroked blue
-//!   p11b_03_filled_and_stroked   — diamond with green fill + black stroke
-//!   p11b_04_curved_path          — quadratic + cubic Bézier segments
-//!     produce smooth curves (sample points along the curve)
 #![cfg(feature = "classic-vello")]
 
 use netrender::{Scene, ScenePath, ScenePathStroke, SceneShape, boot, vello_rasterizer::scene_to_vello};
@@ -90,8 +76,6 @@ fn render_scene(scene: &Scene) -> Vec<u8> {
     wgpu_device.read_rgba8_texture(&target, DIM, DIM)
 }
 
-/// Closed triangle (16, 48) → (48, 48) → (32, 16) filled with red.
-/// Sample inside the triangle and outside.
 #[test]
 fn p11b_01_filled_triangle() {
     let mut path = ScenePath::new();
@@ -105,7 +89,6 @@ fn p11b_01_filled_triangle() {
 
     let bytes = render_scene(&scene);
 
-    // Centroid of the triangle is at (32, 37) — well inside.
     let inside = read_pixel(&bytes, 32, 37);
     assert!(
         inside[0] >= 240 && inside[3] >= 240,
@@ -113,7 +96,6 @@ fn p11b_01_filled_triangle() {
         inside
     );
 
-    // Outside the triangle — top-left corner of canvas.
     let outside = read_pixel(&bytes, 4, 4);
     assert!(
         outside[3] < 8,
@@ -121,7 +103,6 @@ fn p11b_01_filled_triangle() {
         outside
     );
 
-    // Just outside the bottom edge of the triangle.
     let below = read_pixel(&bytes, 32, 56);
     assert!(
         below[3] < 8,
@@ -130,8 +111,6 @@ fn p11b_01_filled_triangle() {
     );
 }
 
-/// Open polyline (8, 32) → (32, 16) → (56, 32) stroked blue.
-/// Open path = no fill semantically; only the stroke paints.
 #[test]
 fn p11b_02_stroked_arrow() {
     let mut path = ScenePath::new();
@@ -144,7 +123,6 @@ fn p11b_02_stroked_arrow() {
 
     let bytes = render_scene(&scene);
 
-    // On the polyline near the apex (32, 16) — fully blue.
     let apex = read_pixel(&bytes, 32, 16);
     assert!(
         apex[2] >= 200 && apex[3] >= 200,
@@ -152,8 +130,6 @@ fn p11b_02_stroked_arrow() {
         apex
     );
 
-    // Mid-segment between the apex and the right endpoint.
-    // Path passes through (44, 24); a 3px stroke covers it.
     let mid_right = read_pixel(&bytes, 44, 24);
     assert!(
         mid_right[2] >= 200 && mid_right[3] >= 200,
@@ -161,7 +137,6 @@ fn p11b_02_stroked_arrow() {
         mid_right
     );
 
-    // Outside the stroke band — well below the arrow.
     let below = read_pixel(&bytes, 32, 48);
     assert!(
         below[3] < 8,
@@ -170,8 +145,6 @@ fn p11b_02_stroked_arrow() {
     );
 }
 
-/// Diamond (16, 32) → (32, 16) → (48, 32) → (32, 48) filled green
-/// with a black 2px outline.
 #[test]
 fn p11b_03_filled_and_stroked() {
     let mut path = ScenePath::new();
@@ -201,8 +174,6 @@ fn p11b_03_filled_and_stroked() {
     scene.push_shape(shape);
     let bytes = render_scene(&scene);
 
-    // Center of the diamond (32, 32) — green fill; stroke is 2px
-    // along the perimeter so the center is well clear of stroke.
     let center = read_pixel(&bytes, 32, 32);
     assert!(
         center[1] >= 240 && center[3] >= 240,
@@ -210,10 +181,6 @@ fn p11b_03_filled_and_stroked() {
         center
     );
 
-    // On the right vertex (48, 32) — stroke goes through here, so
-    // we expect black (or near-black) where stroke covers. Vertex
-    // pixel coverage by the 2px stroke is partial (vertex angle +
-    // AA), so accept ≥150 alpha.
     let right_vertex = read_pixel(&bytes, 48, 32);
     assert!(
         right_vertex[1] < 50 && right_vertex[3] >= 150,
@@ -221,7 +188,6 @@ fn p11b_03_filled_and_stroked() {
         right_vertex
     );
 
-    // Outside the diamond — top-right of canvas.
     let outside = read_pixel(&bytes, 56, 8);
     assert!(
         outside[3] < 8,
@@ -230,26 +196,16 @@ fn p11b_03_filled_and_stroked() {
     );
 }
 
-/// A path mixing quadratic and cubic Bézier segments. The control
-/// points define a smooth bumpy curve. Verify the curve hits its
-/// expected endpoints and that the bump regions get painted.
 #[test]
 fn p11b_04_curved_path() {
-    // Path: a horizontal "tilde" from (8, 32) bowing down then up
-    // to (56, 32), via a cubic curve.
     let mut path = ScenePath::new();
     path.move_to(8.0, 32.0)
-        // Cubic that pulls down then up: control points at
-        // (24, 48) and (40, 16), end at (56, 32).
         .cubic_to(24.0, 48.0, 40.0, 16.0, 56.0, 32.0);
 
     let mut scene = Scene::new(DIM, DIM);
     scene.push_shape_stroked(path, [1.0, 0.0, 1.0, 1.0], 3.0);
     let bytes = render_scene(&scene);
 
-    // Endpoints of the cubic: (8, 32) and (56, 32). The 3px stroke
-    // covers ±1.5 on each side; sample at the center of the
-    // endpoint pixels.
     let start = read_pixel(&bytes, 8, 32);
     assert!(
         start[0] >= 200 && start[2] >= 200 && start[3] >= 200,
@@ -257,11 +213,6 @@ fn p11b_04_curved_path() {
         start
     );
 
-    // The cubic dips down toward (control point at y=48 pulls)
-    // — but Bézier control points are not reached by the curve;
-    // the curve only bows partway. With this configuration the
-    // curve at x≈22 is at y≈36. Sample a 5-pixel-wide band around
-    // the expected dip and look for ANY magenta paint.
     let mut hit = false;
     for x in 18..28 {
         for y in 33..40 {
@@ -280,8 +231,6 @@ fn p11b_04_curved_path() {
         "no magenta paint found in the dip region (x=18..28, y=33..40)"
     );
 
-    // Outside the curve — well above and below the y=32 line
-    // far from any control influence.
     let outside = read_pixel(&bytes, 4, 4);
     assert!(
         outside[3] < 8,

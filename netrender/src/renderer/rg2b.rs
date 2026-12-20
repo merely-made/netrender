@@ -1,25 +1,10 @@
-// Copyright 2026 Mark Alan Boykin
-// This Source Code Form is subject to the terms of the Mozilla Public
-// License, v. 2.0. If a copy of the MPL was not distributed with this
-// file, You can obtain one at https://mozilla.org/MPL/2.0/.
-// SPDX-License-Identifier: MPL-2.0
-
-//! Renderer-owned execution participation labels for the RG2b proof.
-//!
-//! These labels describe the boundary between a selected Vello realization
-//! and the image graph. They are deliberately crate-private: they explain an
-//! execution shape without creating a second public rendering API.
-
 use crate::vello_backends::VelloBackend;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[allow(dead_code)]
 pub(crate) enum RasterExecutionBoundary {
-    /// Classic has already submitted its opaque raster work before graph work.
     OpaqueSubmission,
-    /// Hybrid records its raster work into the graph-owned encoder.
     EncoderParticipation,
-    /// CPU work has produced pixels which enter through a ready upload/import.
     ReadyUploadImport,
 }
 

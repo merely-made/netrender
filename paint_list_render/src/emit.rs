@@ -1,12 +1,3 @@
-// Copyright 2026 Mark Alan Boykin
-// This Source Code Form is subject to the terms of the Mozilla Public
-// License, v. 2.0. If a copy of the MPL was not distributed with this
-// file, You can obtain one at https://mozilla.org/MPL/2.0/.
-// SPDX-License-Identifier: MPL-2.0
-
-//! Per-command emitters: clips, layers, nine-patch borders, and gradients,
-//! plus the box-shadow key base and transform/matrix helpers.
-
 use std::collections::HashMap;
 
 use log::warn;
@@ -19,15 +10,10 @@ use crate::convert::*;
 
 pub(crate) const BOX_SHADOW_MASK_KEY_BASE: u64 = 0xFFFF_0000_0000_0000;
 
-/// Apply a column-major 4×4 transform to a 2D point `(x, y, 0, 1)`,
-/// returning the transformed `(x', y')`. Used to lift a shadow box
-/// from its element-local coords into absolute scene coords for the
-/// GPU mask pass (the mask is built in scene space, not local space).
 pub(crate) fn apply_transform_2d(m: &[f32; 16], x: f32, y: f32) -> (f32, f32) {
     (m[0] * x + m[4] * y + m[12], m[1] * x + m[5] * y + m[13])
 }
 
-/// The `Transform` at a palette index; identity for index 0.
 pub(crate) fn transform_at(scene: &Scene, tid: u32) -> Transform {
     scene
         .transforms
@@ -36,9 +22,6 @@ pub(crate) fn transform_at(scene: &Scene, tid: u32) -> Transform {
         .unwrap_or(Transform::IDENTITY)
 }
 
-/// Column-major 4×4 matrix multiply: `a ∘ b` (apply `b` first, then
-/// `a`). Used to compose a child transform with its parent so nested
-/// `PushTransform`s accumulate.
 pub(crate) fn mat_mul(a: &[f32; 16], b: &[f32; 16]) -> [f32; 16] {
     let mut out = [0.0f32; 16];
     for col in 0..4 {
@@ -52,10 +35,6 @@ pub(crate) fn mat_mul(a: &[f32; 16], b: &[f32; 16]) -> [f32; 16] {
     }
     out
 }
-
-// =============================================================================
-// PaintCmd per-variant emit helpers
-// =============================================================================
 
 pub(crate) fn emit_push_clip(scene: &mut Scene, spec: &ple::ClipSpec, tid: u32) {
     let clip = match &spec.kind {
@@ -78,13 +57,8 @@ pub(crate) fn emit_push_clip(scene: &mut Scene, spec: &ple::ClipSpec, tid: u32) 
                 ],
             }
         }
-        // Arbitrary-path clip (CSS clip-path basic shapes). The scene + vello
-        // rasterizer already lower `SceneClip::Path` to a kurbo BezPath clip
-        // (Phase 9b'); reuse the same path reconstruction as DrawPath.
         ple::ClipKind::Path(pd) => SceneClip::Path(path_data_to_scene_path(pd)),
     };
-    // The clip layer carries the active transform so its geometry is
-    // resolved in the same coordinate space as the clipped content.
     scene.push_layer(SceneLayer {
         clip,
         alpha: 1.0,
@@ -96,8 +70,6 @@ pub(crate) fn emit_push_clip(scene: &mut Scene, spec: &ple::ClipSpec, tid: u32) 
     });
 }
 
-/// Map a paint-list `FilterOp` to a netrender `SceneFilter`. `Opacity` returns
-/// `None` — it folds into the layer alpha, not the output-filter chain.
 fn filter_op_to_scene(f: &ple::FilterOp) -> Option<netrender::SceneFilter> {
     use netrender::SceneFilter as F;
     use ple::FilterOp as O;
@@ -111,24 +83,17 @@ fn filter_op_to_scene(f: &ple::FilterOp) -> Option<netrender::SceneFilter> {
         O::Saturate(v) => F::Saturate(v),
         O::Sepia(v) => F::Sepia(v),
         O::Opacity(_) => return None,
-        // `drop-shadow()` is its own increment (an element-alpha shadow, like
-        // box-shadow); `color-matrix()` (arbitrary 4x5) is a follow-up.
         O::DropShadow { .. } | O::ColorMatrix(_) => return None,
     })
 }
 
 pub(crate) fn compose_with_origin(t: &Transform, ox: f32, oy: f32) -> Transform {
-    // Placement follows the matrix. Translation must multiply the w
-    // row too; adding just m41/m42 is only correct for affine inputs.
     t.then(&Transform::translate_2d(ox, oy))
 }
 
 pub(crate) fn emit_push_layer(scene: &mut Scene, spec: &ple::LayerSpec, tid: u32) {
     let blend_mode = mix_blend_mode_to_scene(spec.mix_blend_mode);
     let mut alpha = spec.opacity;
-    // `opacity()` in the chain folds into the layer alpha; the other filter
-    // functions apply to the layer's own rasterized output (SceneLayer::filters,
-    // rendered offscreen + filtered + composited by netrender).
     for filter in &spec.filters {
         if let ple::FilterOp::Opacity(a) = filter {
             alpha *= *a;
@@ -136,9 +101,9 @@ pub(crate) fn emit_push_layer(scene: &mut Scene, spec: &ple::LayerSpec, tid: u32
     }
     let filters: Vec<netrender::SceneFilter> =
         spec.filters.iter().filter_map(filter_op_to_scene).collect();
-    let _ = spec.raster_space; // Local vs Screen — deferred
-    let _ = spec.flags; // BLEND_CONTAINER etc. — deferred
-    let _ = &spec.mask; // alpha-mask layer — deferred
+    let _ = spec.raster_space;
+    let _ = spec.flags;
+    let _ = &spec.mask;
     scene.push_layer(SceneLayer {
         clip: SceneClip::None,
         alpha,
@@ -150,17 +115,6 @@ pub(crate) fn emit_push_layer(scene: &mut Scene, spec: &ple::LayerSpec, tid: u32
     });
 }
 
-/// Lower a nine-patch (`border-image`) border. The source image is sliced into
-/// four corners, four edges, and an optional fill center; each region is sampled
-/// from the source by a UV sub-rect and drawn to its destination — corners
-/// scaled, edges stretched or tiled per `repeat_horizontal` / `repeat_vertical`,
-/// the center filled when `fill`. One source image, UV-sampled per region (no
-/// producer-side pre-slicing), and partial `repeat` tiles are UV-cropped rather
-/// than clipped — so no clip-layer edge AA.
-///
-/// `border.placement.bounds` is the border-image area; `border.widths` the
-/// destination border widths; `np.slice` the source slice insets (px); `np.width`
-/// / `np.height` the source intrinsic size.
 pub(crate) fn emit_nine_patch(
     scene: &mut Scene,
     border: &ple::BorderItem,
@@ -179,7 +133,6 @@ pub(crate) fn emit_nine_patch(
                 return;
             }
         },
-        // Gradient sources emit directly elsewhere; only image sources slice here.
         _ => {
             warn!("[paint translator] nine-patch gradient source deferred");
             return;
@@ -203,9 +156,6 @@ pub(crate) fn emit_nine_patch(
         np.slice.left as f32,
     );
 
-    // Sample source px-rect (sx0,sy0)-(sx1,sy1) onto dest rect (a,b)-(c,d), scaled.
-    // `push_image_clamped` crops to the UV sub-rect so a slice region never bleeds
-    // its neighbour's source pixels across the seam.
     let img = |scene: &mut Scene, a, b, c, d, sx0: f32, sy0: f32, sx1: f32, sy1: f32| {
         if c - a <= 0.0 || d - b <= 0.0 || sx1 - sx0 <= 0.0 || sy1 - sy0 <= 0.0 {
             return;
@@ -223,17 +173,11 @@ pub(crate) fn emit_nine_patch(
         );
     };
 
-    // Corners — always scaled.
     img(scene, dx0, dy0, dx0 + wl, dy0 + wt, 0.0, 0.0, sl, st);
     img(scene, dx1 - wr, dy0, dx1, dy0 + wt, w - sr, 0.0, w, st);
     img(scene, dx0, dy1 - wb, dx0 + wl, dy1, 0.0, h - sb, sl, h);
     img(scene, dx1 - wr, dy1 - wb, dx1, dy1, w - sr, h - sb, w, h);
 
-    // One edge: lay the source strip [s_along_lo..s_along_hi] × [s_cross_lo..hi]
-    // along the dest [d_along_lo..hi] at cross [d_cross_lo..hi], per `repeat`. For
-    // a horizontal edge `along` is x and `cross` is y; for a vertical edge they
-    // swap. The cross axis fills the border width; the tile's along-length scales
-    // proportionally.
     #[allow(clippy::too_many_arguments)]
     fn tile_edge(
         scene: &mut Scene,
@@ -256,7 +200,6 @@ pub(crate) fn emit_nine_patch(
         if d_len <= 0.0 || d_cross <= 0.0 || s_along <= 0.0 || s_cross <= 0.0 {
             return;
         }
-        // One tile covering dest along [a0,a1] sampling source along [su0,su1].
         let put = |scene: &mut Scene, a0: f32, a1: f32, su0: f32, su1: f32| {
             if horizontal {
                 img(
@@ -268,13 +211,10 @@ pub(crate) fn emit_nine_patch(
                 );
             }
         };
-        // Natural tile along-length: the source strip scaled so its cross fills the
-        // border width.
         let natural = (s_along * (d_cross / s_cross)).max(1.0);
         match repeat {
             ple::RepeatMode::Stretch => put(scene, d_along_lo, d_along_hi, s_along_lo, s_along_hi),
             ple::RepeatMode::Round => {
-                // Rescale so a whole number of tiles fills the edge exactly.
                 let n = (d_len / natural).round().max(1.0);
                 let t = d_len / n;
                 for i in 0..(n as usize) {
@@ -283,8 +223,6 @@ pub(crate) fn emit_nine_patch(
                 }
             }
             ple::RepeatMode::Space => {
-                // Whole tiles at natural size with equal gaps; first/last at the
-                // edges. None if not even one fits.
                 let n = (d_len / natural).floor();
                 if n < 1.0 {
                     return;
@@ -294,7 +232,6 @@ pub(crate) fn emit_nine_patch(
                 } else {
                     0.0
                 };
-                // A lone tile (no room for two) centers in the edge.
                 let base = if n == 1.0 {
                     d_along_lo + (d_len - natural) / 2.0
                 } else {
@@ -306,7 +243,6 @@ pub(crate) fn emit_nine_patch(
                 }
             }
             ple::RepeatMode::Repeat => {
-                // Whole tiles from the start, then a UV-cropped partial.
                 let mut a0 = d_along_lo;
                 let mut guard = 0;
                 while a0 < d_along_hi - 0.01 && guard < 4096 {
@@ -320,7 +256,6 @@ pub(crate) fn emit_nine_patch(
         }
     }
 
-    // Top + bottom edges (horizontal), then left + right (vertical).
     tile_edge(
         scene,
         &img,
@@ -378,7 +313,6 @@ pub(crate) fn emit_nine_patch(
         np.repeat_vertical,
     );
 
-    // Center — only with `fill`; stretched (tiled fill is a refinement).
     if np.fill {
         img(
             scene,
@@ -394,7 +328,6 @@ pub(crate) fn emit_nine_patch(
     }
 }
 
-/// CSS radius normalization uses one common factor for all corner axes.
 fn normalized_radii(mut radii: [[f32; 2]; 4], width: f32, height: f32) -> [[f32; 2]; 4] {
     let mut factor = 1.0f64;
     for (extent, sum) in [
@@ -414,8 +347,6 @@ fn normalized_radii(mut radii: [[f32; 2]; 4], width: f32, height: f32) -> [[f32;
     }
     radii
 }
-/// One cubic per quarter ellipse, the same geometric approximation used by
-/// normal renderer rounded paths. Opposite winding makes the inner hole.
 fn rounded_contour(
     path: &mut netrender::ScenePath,
     b: [f32; 4],
@@ -461,11 +392,6 @@ fn rounded_contour(
     }
     path.close();
 }
-/// Extend a corner seam through the rectangular inner corner to its first
-/// intersection with the rounded inner hole. Stopping at the inner bounding
-/// box would leave the corner crescent unpainted. The four returned points
-/// belong to the convex hole; their connecting quadrilateral is also inside
-/// it, so the side polygons cover the complete ring without overlap.
 fn inner_seam(outer: [f32; 2], inner: [f32; 2], center: [f32; 2], radius: [f32; 2]) -> [f32; 2] {
     if radius[0] <= 0.0 || radius[1] <= 0.0 {
         return inner;
@@ -526,9 +452,6 @@ fn border_ring(
     ring
 }
 
-/// Joined side polygons share diagonal seams. The rounded ring clips
-/// their union, so side colors never paint overlapping square rectangles or
-/// leak into the transparent inner hole. Corner ellipses retain both axes.
 fn emit_joined_border(
     scene: &mut Scene,
     border: &ple::BorderItem,
@@ -626,7 +549,6 @@ fn emit_joined_border(
         [middle[1] - y0, x1 - middle[2], y1 - middle[3], middle[0] - x0],
         middle,
     );
-    // Add both bands in isolation to preserve coverage across their midpoint.
     push_border_layer(scene, SceneClip::None, netrender::SceneCompose::SrcOver, 0);
     for (ring, outer_band) in [
         (border_ring(outside, outer, middle, middle_radii), true),
@@ -684,9 +606,6 @@ fn emit_border_band(
             path.line_to(p[0], p[1]);
         }
         path.close();
-        // Adjacent antialiased coverage is a partition, so add its premultiplied
-        // RGBA instead of attenuating earlier coverage with SrcOver. The outer
-        // ring layer subsequently composes this isolated result over its parent.
         push_border_layer(scene, SceneClip::None, netrender::SceneCompose::Plus, 0);
         scene.push_shape(netrender::SceneShape {
             path,
@@ -731,9 +650,6 @@ pub(crate) enum NormalBorderMode {
     SolidFallback,
 }
 
-/// The renderer's supported normal-border geometry. Both ordinary translation
-/// and portable capture admission use this decision, so a style cannot pass
-/// validation and then quietly become a different painted style.
 pub(crate) fn normal_border_mode(
     border: &ple::BorderItem,
     sides: &ple::NormalBorder,
@@ -801,8 +717,6 @@ pub(crate) fn normal_border_mode(
         return Ok(NormalBorderMode::Joined);
     }
 
-    // Patterned strokes cannot carry per-side colors, widths, or styles. Their
-    // corner radii also have one axis, so elliptical corners are not admitted.
     let w = widths.top;
     let uniform_width = widths.right == w && widths.bottom == w && widths.left == w;
     let s = sides.top.style;
@@ -863,9 +777,6 @@ pub(crate) fn emit_border_first_cut(
         _ => unreachable!("admission only selects patterned styles here"),
     };
     {
-        // Stroke is centered on its path; a CSS border sits inside the
-        // border-box, so inset the path by w/2 and shrink the corner radii to
-        // match (radius is measured at the border-box edge).
         let h = w * 0.5;
         let inset = |r: f32| (r - h).max(0.0);
         scene.push_stroke_op(SceneStroke {
@@ -1005,8 +916,6 @@ pub(crate) fn emit_analytic_shadow(scene: &mut Scene, shadow: &ple::ShadowItem, 
         return;
     }
 
-    // Classic's analytic brush has one circular radius. Use the shared
-    // radius for its coverage and keep the four original corners in the clip.
     let radius = radii.into_iter().flatten().fold(f32::INFINITY, f32::min);
     let radius = if radius > 0.0 { (radius + spread).max(0.0) } else { 0.0 };
     scene.ops.push(netrender::SceneOp::BoxShadow(SceneBoxShadow {

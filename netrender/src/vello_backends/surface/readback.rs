@@ -1,18 +1,8 @@
-// Copyright 2026 Mark Alan Boykin
-// This Source Code Form is subject to the terms of the Mozilla Public
-// License, v. 2.0. If a copy of the MPL was not distributed with this
-// file, You can obtain one at https://mozilla.org/MPL/2.0/.
-// SPDX-License-Identifier: MPL-2.0
-
-//! The one synchronous GPU wait a surface has: copying pixels back.
-
 use super::SurfaceError;
 use std::time::Duration;
 
-/// How long a readback waits for the GPU before it fails.
 const TIMEOUT: Duration = Duration::from_secs(5);
 
-/// Copy `[x, y, w, h]` of an RGBA8 texture into `out`, tightly packed.
 pub(super) fn read(
     device: &wgpu::Device,
     queue: &wgpu::Queue,

@@ -1,11 +1,3 @@
-// Copyright 2026 Mark Alan Boykin
-// This Source Code Form is subject to the terms of the Mozilla Public
-// License, v. 2.0. If a copy of the MPL was not distributed with this
-// file, You can obtain one at https://mozilla.org/MPL/2.0/.
-// SPDX-License-Identifier: MPL-2.0
-
-//! VB3 synthetic caller-shaped text acceptance, not a real Isocosm panel capture.
-//! Portable licensed fixtures; CPU tests never request a GPU device.
 #![cfg(any(feature = "vello-cpu", feature = "vello-hybrid"))]
 
 use std::sync::Arc;
@@ -34,8 +26,6 @@ fn font(bytes: &[u8]) -> FontBlob {
     }
 }
 
-/// Wrap unchanged outline tables in a deterministic TTC v1 container. SFNT table
-/// offsets are absolute from the collection start, not from each face directory.
 fn collection() -> FontBlob {
     let mut bytes = Vec::from(&b"ttcf\0\x01\0\0\0\0\0\x02\0\0\0\0\0\0\0\0"[..]);
     for (face, data) in [INTER, BOX_FONT].into_iter().enumerate() {
@@ -51,7 +41,6 @@ fn collection() -> FontBlob {
             bytes[start + record + 8..start + record + 12]
                 .copy_from_slice(&((start + offset) as u32).to_be_bytes());
             if &data[record..record + 4] == b"head" {
-                // In a collection the per-font checkSumAdjustment is not used.
                 bytes[start + offset + 8..start + offset + 12].fill(0);
             }
         }
@@ -449,8 +438,6 @@ fn repeated_outline_budget(session: &mut impl Session) {
     run(&mut repeated).glyphs = vec![glyph(BOX_FONT, 'A', 16.0, 96.0); 128];
     let text_before = session.text_stats();
     let images_before = session.resource_stats();
-    // Only one distinct prepared outline, but 128 draws require real frame work.
-    // Other limits remain at their defaults and cannot explain this refusal.
     assert!(matches!(
         session.render(&repeated),
         Err(SparseSessionError::ResourceBudgetExceeded { limit: 64, .. })

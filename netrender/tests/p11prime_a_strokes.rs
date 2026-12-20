@@ -1,17 +1,3 @@
-// Copyright 2026 Mark Alan Boykin
-// This Source Code Form is subject to the terms of the Mozilla Public
-// License, v. 2.0. If a copy of the MPL was not distributed with this
-// file, You can obtain one at https://mozilla.org/MPL/2.0/.
-// SPDX-License-Identifier: MPL-2.0
-
-//! Phase 11a' — stroked rect / rounded-rect (CSS borders).
-//!
-//! Receipts:
-//!   p11a_01_sharp_rect_border           — sharp axis-aligned border
-//!   p11a_02_rounded_rect_border         — CSS `border-radius` style
-//!   p11a_03_border_under_transform      — transformed border
-//!   p11a_04_inflated_aabb_for_tile_cache — strokes whose pen reaches
-//!     across a tile boundary aren't dropped by the AABB filter.
 #![cfg(feature = "classic-vello")]
 
 use netrender::{Scene, TileCache, boot, vello_tile_rasterizer::VelloTileRasterizer};
@@ -65,12 +51,6 @@ fn render_scene(scene: &Scene) -> Vec<u8> {
     wgpu_device.read_rgba8_texture(&tex, scene.viewport_width, scene.viewport_height)
 }
 
-/// Sharp 2-pixel red border around (16, 16)–(48, 48). Stroke is
-/// centered on the path, so the painted band is at radius
-/// 1px inside and 1px outside the path. Sample points:
-///   - (16, 32): on the left edge of the path → red
-///   - (32, 32): center of the box, inside the path → no paint
-///   - (4, 4):   far outside → no paint
 #[test]
 fn p11a_01_sharp_rect_border() {
     let mut scene = Scene::new(DIM, DIM);
@@ -79,12 +59,11 @@ fn p11a_01_sharp_rect_border() {
         16.0,
         48.0,
         48.0,
-        [1.0, 0.0, 0.0, 1.0], // opaque red
+        [1.0, 0.0, 0.0, 1.0],
         2.0,
     );
     let bytes = render_scene(&scene);
 
-    // On the left edge (x=16) — fully red.
     let edge = read_pixel(&bytes, DIM, 16, 32);
     assert!(
         edge[0] >= 240 && edge[3] >= 240,
@@ -92,7 +71,6 @@ fn p11a_01_sharp_rect_border() {
         edge
     );
 
-    // Center of the box (interior, no fill, no stroke) — clear.
     let center = read_pixel(&bytes, DIM, 32, 32);
     assert!(
         center[3] < 8,
@@ -100,7 +78,6 @@ fn p11a_01_sharp_rect_border() {
         center
     );
 
-    // Outside everything — clear.
     let outside = read_pixel(&bytes, DIM, 4, 4);
     assert!(
         outside[3] < 8,
@@ -109,11 +86,6 @@ fn p11a_01_sharp_rect_border() {
     );
 }
 
-/// Rounded 4-pixel green border with corner radius 8 around
-/// (12, 12)–(52, 52). The corner arc passes through (20, 12)
-/// → (12, 20); pixel (12, 12) is *outside* the arc, so the
-/// border doesn't reach there. Pixel (12, 32) is on the straight
-/// portion of the left edge → red.
 #[test]
 fn p11a_02_rounded_rect_border() {
     let mut scene = Scene::new(DIM, DIM);
@@ -122,13 +94,12 @@ fn p11a_02_rounded_rect_border() {
         12.0,
         52.0,
         52.0,
-        [0.0, 1.0, 0.0, 1.0], // opaque green
+        [0.0, 1.0, 0.0, 1.0],
         4.0,
-        [8.0, 8.0, 8.0, 8.0], // radius 8 on every corner
+        [8.0, 8.0, 8.0, 8.0],
     );
     let bytes = render_scene(&scene);
 
-    // Mid-left edge — on the straight portion, fully green.
     let edge = read_pixel(&bytes, DIM, 12, 32);
     assert!(
         edge[1] >= 200 && edge[3] >= 200,
@@ -136,7 +107,6 @@ fn p11a_02_rounded_rect_border() {
         edge
     );
 
-    // Far corner pixel — outside the rounded arc.
     let corner = read_pixel(&bytes, DIM, 12, 12);
     assert!(
         corner[3] < 50,
@@ -144,7 +114,6 @@ fn p11a_02_rounded_rect_border() {
         corner
     );
 
-    // Interior — no fill.
     let center = read_pixel(&bytes, DIM, 32, 32);
     assert!(
         center[3] < 8,
@@ -153,8 +122,6 @@ fn p11a_02_rounded_rect_border() {
     );
 }
 
-/// Border under a translate transform — verifies stroke
-/// `transform_id` plumbing.
 #[test]
 fn p11a_03_border_under_transform() {
     use netrender::Transform;
@@ -165,7 +132,7 @@ fn p11a_03_border_under_transform() {
         0.0,
         32.0,
         32.0,
-        [0.0, 0.0, 1.0, 1.0], // opaque blue
+        [0.0, 0.0, 1.0, 1.0],
         2.0,
         netrender::SHARP_CLIP,
         xform,
@@ -174,8 +141,6 @@ fn p11a_03_border_under_transform() {
     );
     let bytes = render_scene(&scene);
 
-    // After translation, path is at (10, 10)–(42, 42).
-    // Sample on the left edge at y=20.
     let translated_edge = read_pixel(&bytes, DIM, 10, 20);
     assert!(
         translated_edge[2] >= 240 && translated_edge[3] >= 240,
@@ -183,7 +148,6 @@ fn p11a_03_border_under_transform() {
         translated_edge
     );
 
-    // The original (untranslated) path location should be empty.
     let untranslated = read_pixel(&bytes, DIM, 0, 16);
     assert!(
         untranslated[3] < 8,
@@ -192,37 +156,25 @@ fn p11a_03_border_under_transform() {
     );
 }
 
-/// A stroke whose path bbox falls entirely on a tile boundary.
-/// With AABB inflation by `width / 2`, the stroke's painted band
-/// reaches into the neighboring tile. The tile cache's filter has
-/// to include both tiles or the painted band gets dropped at the
-/// boundary.
 #[test]
 fn p11a_04_inflated_aabb_for_tile_cache() {
-    // Use a 64×64 viewport with 32×32 tiles → 2×2 grid. Path at
-    // exactly the tile boundary x = 32 with stroke width 4 means
-    // the pen reaches from x = 30 to x = 34 — 2 pixels into the
-    // right tile and 2 pixels into the left.
     let mut scene = Scene::new(DIM, DIM);
     scene.push_stroke(
         32.0,
         16.0,
         32.0001,
-        48.0,                 // a vertical segment at x = 32
-        [1.0, 1.0, 0.0, 1.0], // yellow
+        48.0,
+        [1.0, 1.0, 0.0, 1.0],
         4.0,
     );
     let bytes = render_scene(&scene);
 
-    // The vertical stroke should produce paint in BOTH tiles.
-    // Left tile (x = 30) — yellow pixels.
     let left_pen = read_pixel(&bytes, DIM, 30, 32);
     assert!(
         left_pen[0] >= 200 && left_pen[1] >= 200 && left_pen[3] >= 200,
         "left-tile pen reach (30, 32): {:?} not yellow — AABB inflation likely missing",
         left_pen
     );
-    // Right tile (x = 33) — yellow pixels.
     let right_pen = read_pixel(&bytes, DIM, 33, 32);
     assert!(
         right_pen[0] >= 200 && right_pen[1] >= 200 && right_pen[3] >= 200,

@@ -13,7 +13,6 @@ netrender = { version = "0.3.0", path = "../netrender", default-features = false
 parley.workspace = true
 
 [dev-dependencies]
-# Tests and examples drive the Classic Renderer.
 netrender = { version = "0.3.0", path = "../netrender", features = ["classic-vello"] }
 wgpu = { workspace = true, features = ["std", "parking_lot", "dx12", "metal", "vulkan", "wgsl"] }
 

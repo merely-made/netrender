@@ -1,21 +1,3 @@
-// Copyright 2026 Mark Alan Boykin
-// This Source Code Form is subject to the terms of the Mozilla Public
-// License, v. 2.0. If a copy of the MPL was not distributed with this
-// file, You can obtain one at https://mozilla.org/MPL/2.0/.
-// SPDX-License-Identifier: MPL-2.0
-
-//! Phase 5' — netrender Scene → vello::Scene image ingestion.
-//!
-//! Three probes:
-//!
-//! - `p5prime_01_full_image_round_trip` — push a 4-color quadrant
-//!   image with full UV; verify each quadrant of the output matches.
-//! - `p5prime_02_uv_subregion` — push the same image with UV
-//!   `[0, 0, 0.5, 0.5]` (top-left quadrant only) onto a small target
-//!   rect; verify the quadrant fills the target.
-//! - `p5prime_03_alpha_tint` — push image with achromatic tint
-//!   `[0.5, 0.5, 0.5, 0.5]` (50% alpha multiplier on a premultiplied
-//!   white image); verify alpha modulation.
 #![cfg(feature = "classic-vello")]
 
 use netrender::{ImageData, Scene, boot, vello_rasterizer::scene_to_vello};
@@ -109,9 +91,6 @@ fn render_scene(scene: &Scene) -> Vec<u8> {
     wgpu_device.read_rgba8_texture(&target, DIM, DIM)
 }
 
-/// Build an 8×8 image with four colored quadrants (4×4 each):
-///   top-left = red, top-right = green,
-///   bottom-left = blue, bottom-right = yellow.
 fn quadrant_image() -> ImageData {
     const SZ: u32 = 8;
     let half = SZ / 2;
@@ -119,10 +98,10 @@ fn quadrant_image() -> ImageData {
     for y in 0..SZ {
         for x in 0..SZ {
             let pixel: [u8; 4] = match (x < half, y < half) {
-                (true, true) => [255, 0, 0, 255],     // top-left red
-                (false, true) => [0, 255, 0, 255],    // top-right green
-                (true, false) => [0, 0, 255, 255],    // bottom-left blue
-                (false, false) => [255, 255, 0, 255], // bottom-right yellow
+                (true, true) => [255, 0, 0, 255],
+                (false, true) => [0, 255, 0, 255],
+                (true, false) => [0, 0, 255, 255],
+                (false, false) => [255, 255, 0, 255],
             };
             bytes.extend_from_slice(&pixel);
         }
@@ -130,7 +109,6 @@ fn quadrant_image() -> ImageData {
     ImageData::from_bytes(SZ, SZ, bytes)
 }
 
-/// Build a uniformly-white opaque image at the given size.
 fn solid_white_image(size: u32) -> ImageData {
     let bytes: Vec<u8> = (0..size * size)
         .flat_map(|_| [255u8, 255, 255, 255])
@@ -140,10 +118,6 @@ fn solid_white_image(size: u32) -> ImageData {
 
 const IMG_KEY: u64 = 0x01;
 
-/// Push the 8×8 quadrant image stretched to a 32×32 target at
-/// (16, 16)–(48, 48). Each output quadrant should hold its source
-/// color (within bilinear-sample tolerance away from the
-/// quadrant boundary).
 #[test]
 fn p5prime_01_full_image_round_trip() {
     let mut scene = Scene::new(DIM, DIM);
@@ -162,10 +136,6 @@ fn p5prime_01_full_image_round_trip() {
 
     let bytes = render_scene(&scene);
 
-    // Sample well-inside each output quadrant (target is 32×32 from
-    // 16..48). Quadrant centers in target space: TL=(24,24), TR=(40,24),
-    // BL=(24,40), BR=(40,40). Use 4-pixel insets to avoid bilinear
-    // smear across quadrant edges.
     assert_within_tol(read_pixel(&bytes, 20, 20), [255, 0, 0, 255], 4, "TL red");
     assert_within_tol(read_pixel(&bytes, 44, 20), [0, 255, 0, 255], 4, "TR green");
     assert_within_tol(read_pixel(&bytes, 20, 44), [0, 0, 255, 255], 4, "BL blue");
@@ -175,13 +145,9 @@ fn p5prime_01_full_image_round_trip() {
         4,
         "BR yellow",
     );
-    // Outside the target rect: clear.
     assert_within_tol(read_pixel(&bytes, 4, 4), [0, 0, 0, 0], 1, "outside TL");
 }
 
-/// Push only the top-left quadrant of the image (UV
-/// `[0, 0, 0.5, 0.5]`) onto a 16×16 target at (24, 24)–(40, 40).
-/// The whole target should be red.
 #[test]
 fn p5prime_02_uv_subregion() {
     let mut scene = Scene::new(DIM, DIM);
@@ -200,8 +166,6 @@ fn p5prime_02_uv_subregion() {
 
     let bytes = render_scene(&scene);
 
-    // Several interior pixels of the target rect — all should be red
-    // because the UV subregion is pure red.
     for &(x, y) in &[(28, 28), (32, 32), (36, 36), (28, 36), (36, 28)] {
         assert_within_tol(
             read_pixel(&bytes, x, y),
@@ -210,7 +174,6 @@ fn p5prime_02_uv_subregion() {
             &format!("UV-clipped red at ({}, {})", x, y),
         );
     }
-    // Outside the target rect: clear.
     assert_within_tol(
         read_pixel(&bytes, 8, 8),
         [0, 0, 0, 0],
@@ -219,10 +182,6 @@ fn p5prime_02_uv_subregion() {
     );
 }
 
-/// Push a 16×16 white-opaque image with achromatic tint
-/// `[0.5, 0.5, 0.5, 0.5]` (50% alpha multiplier in premultiplied
-/// terms) onto a 32×32 target. With straight-alpha storage, the
-/// output is `(255, 255, 255, 128)` modulo bilinear-edge artifacts.
 #[test]
 fn p5prime_03_alpha_tint() {
     let mut scene = Scene::new(DIM, DIM);
@@ -241,9 +200,6 @@ fn p5prime_03_alpha_tint() {
 
     let bytes = render_scene(&scene);
 
-    // Interior of the target: white-with-alpha-128 in straight-alpha
-    // storage. Use ±3 tolerance for any rounding in the alpha
-    // multiplier path.
     for &(x, y) in &[(24, 24), (32, 32), (40, 40)] {
         assert_within_tol(
             read_pixel(&bytes, x, y),

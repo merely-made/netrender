@@ -1,27 +1,3 @@
-// Copyright 2026 Mark Alan Boykin
-// This Source Code Form is subject to the terms of the Mozilla Public
-// License, v. 2.0. If a copy of the MPL was not distributed with this
-// file, You can obtain one at https://mozilla.org/MPL/2.0/.
-// SPDX-License-Identifier: MPL-2.0
-
-//! Persistent sparse surfaces: drawing that accumulates into a retained
-//! target across batches, as a 2D canvas does. A `Scene` describes a whole
-//! frame; a `SurfaceBatch` describes what to add to pixels already there.
-//!
-//! Batches are device-space and backend-neutral. A root-level layer may use
-//! any Porter-Duff or blend mode against the retained pixels: a batch with
-//! such a layer renders over a backdrop copy of the previous pixels, once
-//! per batch. A nested layer composites against its parent layer's isolated
-//! contents, as layers do, so a caller that wants a mode to reach the
-//! surface puts it on the root-level layer that carries the clip.
-//!
-//! A layer's clips intersect. One clip bounds the layer's composite directly.
-//! For more, a non-source-over root-level layer nests a replacing layer per
-//! outer clip, each starting from the retained pixels, so the mode reaches
-//! exactly the intersection; the batch is split before such a layer so the
-//! retained pixels include every earlier item.
-
-// The helpers below serve the renderers; a build without them keeps only the vocabulary.
 #![cfg_attr(not(feature = "vello-cpu"), allow(dead_code))]
 
 use std::sync::Arc;
@@ -31,24 +7,19 @@ use vello_sparse_common::{
     pixmap::Pixmap,
 };
 
-/// Premultiplied RGBA8 pixels shared by surfaces and image paints.
 pub type SurfacePixmap = Pixmap;
 
 pub mod graph;
 
-/// One ordered list of additions to a surface.
 #[derive(Debug, Clone, Default)]
 pub struct SurfaceBatch {
     pub items: Vec<SurfaceItem>,
 }
 
-// Draws dominate a batch, so they stay inline rather than boxed.
 #[allow(clippy::large_enum_variant)]
 #[derive(Debug, Clone)]
 pub enum SurfaceItem {
     Draw(SurfaceDraw),
-    /// Everything until the matching `PopLayer` renders in isolation, then
-    /// composites with the layer's blend mode, opacity, clip and filter.
     PushLayer(SurfaceLayer),
     PopLayer,
 }
@@ -57,10 +28,7 @@ pub enum SurfaceItem {
 pub struct SurfaceDraw {
     pub shape: SurfaceShape,
     pub paint: SurfacePaint,
-    /// Geometry transform.
     pub transform: Affine,
-    /// Paint transform, separate from geometry so gradients and patterns
-    /// follow the user transform while paths are already in device space.
     pub paint_transform: Affine,
 }
 
@@ -88,7 +56,6 @@ pub struct SurfaceImage {
     pub alpha: f32,
 }
 
-/// A clip path in the layer transform's space, with its fill rule.
 #[derive(Debug, Clone)]
 pub struct SurfaceClip {
     pub path: BezPath,
@@ -97,9 +64,7 @@ pub struct SurfaceClip {
 
 #[derive(Debug, Clone)]
 pub struct SurfaceLayer {
-    /// Clips, intersected, outermost first.
     pub clips: Vec<SurfaceClip>,
-    /// Transform for the clip path and the filter.
     pub transform: Affine,
     pub blend: BlendMode,
     pub opacity: f32,
@@ -118,14 +83,12 @@ impl SurfaceLayer {
     }
 }
 
-/// The single-primitive filters the sparse renderers implement.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum SurfaceFilter {
     Blur {
         std_dev_x: f32,
         std_dev_y: f32,
     },
-    /// The shadow of the layer's content without the content itself.
     DropShadowOnly {
         dx: f32,
         dy: f32,
@@ -136,44 +99,26 @@ pub enum SurfaceFilter {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum SurfaceError {
-    /// Width or height is zero or above `u16::MAX`, or the pixel buffer
-    /// could not be allocated.
     Size { width: u32, height: u32 },
-    /// `PushLayer` and `PopLayer` do not balance.
     UnbalancedLayers,
-    /// A read or write rectangle is empty or its pixel slice has the wrong length.
     Region,
-    /// This backend cannot draw the item; the caller may move the surface to
-    /// a backend that can.
     Unsupported { item: usize, reason: &'static str },
-    /// The batch could not be flattened even after refusing every item that
-    /// fails alone.
     Unflattenable,
-    /// A written pixel has a colour channel above its alpha.
     NotPremultiplied,
-    /// The GPU renderer rejected a recording, or a readback failed.
     Device(String),
 }
 
-/// What one `apply` did.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct SurfaceReport {
-    /// Whether the previous pixels were copied in as a backdrop.
     pub backdrop: bool,
-    /// Items refused alone because their geometry exceeded the flattening
-    /// budget. Their neighbours drew.
     pub refused: Vec<usize>,
 }
 
-/// Whether compositing this mode over existing pixels differs from
-/// compositing it over transparent black and then source-over.
 pub(crate) fn reads_backdrop(blend: BlendMode) -> bool {
     blend.compose != Compose::Dest
         && (blend.compose != Compose::SrcOver || blend.mix != Mix::Normal)
 }
 
-/// Whether a root-level layer needs the retained pixels nested under its
-/// outer clips, so the batch splits before it.
 pub(crate) fn splits_batch(layer: &SurfaceLayer) -> bool {
     layer.clips.len() > 1 && reads_backdrop(layer.blend)
 }
@@ -229,11 +174,6 @@ pub(crate) fn surface_size(width: u32, height: u32) -> Result<(u16, u16), Surfac
     }
 }
 
-/// A pixmap from premultiplied RGBA8, for image paints.
-///
-/// # Errors
-/// `Region` when `data` is not `width * height * 4` bytes, `NotPremultiplied`
-/// when a colour channel exceeds its alpha.
 pub fn premultiplied_pixmap(
     data: Vec<u8>,
     width: u16,
@@ -250,7 +190,6 @@ pub fn premultiplied_pixmap(
         }
         translucent |= px[3] != 255;
     }
-    // Capacity must be a multiple of four for the pixmap.
     let data = data.into_boxed_slice().into_vec();
     Ok(Pixmap::from_parts(
         data,
@@ -263,7 +202,6 @@ pub fn premultiplied_pixmap(
     ))
 }
 
-/// Validate a region against a surface and a premultiplied RGBA8 slice.
 pub(crate) fn check_region(
     (width, height): (u16, u16),
     [x, y, w, h]: [u32; 4],

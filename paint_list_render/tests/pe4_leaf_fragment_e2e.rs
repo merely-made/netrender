@@ -1,30 +1,3 @@
-// Copyright 2026 Mark Alan Boykin
-// This Source Code Form is subject to the terms of the Mozilla Public
-// License, v. 2.0. If a copy of the MPL was not distributed with this
-// file, You can obtain one at https://mozilla.org/MPL/2.0/.
-// SPDX-License-Identifier: MPL-2.0
-
-//! Roadmap E4 — the sprigging-shaped consumer flow, end to end.
-//!
-//! Sprigging's retention model: a `Leaf` repaints only when
-//! `paint_dirty`, `RenderedLeaves` caches each leaf's `PaintCmd` splice
-//! with an epoch, and the host splices cached commands into each
-//! frame's envelope. This test drives the fragment version of that
-//! flow against the envelope version and asserts they produce the same
-//! pixels:
-//!
-//!   envelope path: full command list → `translate_paint_list` → render
-//!   fragment path: leaf splice → `translate_paint_cmds_to_fragment`
-//!                  → `register_fragment` → `place_fragment` at the
-//!                  leaf's box → render
-//!
-//! Plus the retention receipt: moving the leaf's box (layout change,
-//! placement-only) must not re-translate or re-lower the leaf.
-//!
-//! Content is rects, strokes, and a filled path — the sprigging Path-A
-//! vocabulary minus text (fonts would make byte-equality depend on a
-//! system font; the glyph path has its own receipts in netrender).
-
 use paint_list_api::items::{PathCommand, PathData, PathItem, RectItem, StrokeItem};
 use paint_list_api::specs::{ClipKind, ClipSpec};
 use paint_list_api::{
@@ -49,9 +22,6 @@ fn fill(x0: f32, y0: f32, x1: f32, y1: f32, color: ColorF) -> PaintCmd {
     })
 }
 
-/// A meter-ish leaf in LEAF-LOCAL coordinates: a track, a level fill, a
-/// tick path, and a clipped highlight. What a sprigging `paint()` would
-/// push through its `PaintCx`.
 fn leaf_splice() -> Vec<PaintCmd> {
     vec![
         fill(0.0, 0.0, 96.0, 24.0, ColorF::new(0.15, 0.15, 0.18, 1.0)),
@@ -94,10 +64,6 @@ fn leaf_splice() -> Vec<PaintCmd> {
     ]
 }
 
-/// The same splice re-based to `(dx, dy)`: what the host's envelope
-/// path effectively does when it splices leaf commands at the leaf's
-/// layout box. Built by wrapping in a PushTransform the translator
-/// composes, exactly as genet's splice path does.
 fn envelope_with_leaf_at(dx: f32, dy: f32) -> PaintEnvelope {
     use paint_list_api::specs::{TransformKind, TransformSpec};
     use paint_list_api::LayoutTransform;
@@ -171,7 +137,6 @@ fn render_bytes(r: &Renderer, handles: &netrender::WgpuHandles, scene: &Scene) -
     r.wgpu_device.read_rgba8_texture(&target, DIM, DIM)
 }
 
-/// Fragment-path scene: backdrop as a direct op, leaf placed at its box.
 fn fragment_scene(id: u64, dx: f32, dy: f32) -> Scene {
     let mut scene = Scene::new(DIM, DIM);
     scene.push_rect(0.0, 0.0, DIM as f32, DIM as f32, [0.05, 0.05, 0.08, 1.0]);
@@ -183,18 +148,12 @@ fn fragment_scene(id: u64, dx: f32, dy: f32) -> Scene {
 fn leaf_fragment_flow_matches_envelope_flow_and_retains_across_layout_moves() {
     let handles = boot().expect("wgpu boot");
 
-    // Fragment path renderer: translate the leaf splice ONCE.
     let frag_r = renderer(&handles);
     let fragment =
         translate_paint_cmds_to_fragment(&leaf_splice(), &[], &[]).expect("leaf translation");
     let id = frag_r.register_fragment(fragment).expect("register");
 
-    // Two layout positions for the leaf's box: initial, then moved
-    // (a relayout that only moved the leaf — sprigging's placement-only
-    // case).
     for (dx, dy) in [(24.0f32, 40.0f32), (120.0, 168.0)] {
-        // Envelope path: full list, fresh renderer (its own tile state),
-        // translated flat.
         let env_r = renderer(&handles);
         let flat_scene =
             translate_paint_list(&envelope_with_leaf_at(dx, dy)).expect("envelope translation");
@@ -216,11 +175,6 @@ fn leaf_fragment_flow_matches_envelope_flow_and_retains_across_layout_moves() {
     );
 }
 
-/// The in-stream marker path: `PaintCmd::PlaceRetainedFragment` inside
-/// the envelope's command stream, including under an active transform
-/// (the genet-layout shape: the emitter walks in box-local space, so
-/// the marker's origin composes with whatever transform is live).
-/// This is the wiring genet's `emit_paint_list_with_leaves` drives.
 #[test]
 fn place_retained_fragment_marker_composes_with_the_active_transform() {
     use paint_list_api::specs::{TransformKind, TransformSpec};
@@ -233,8 +187,6 @@ fn place_retained_fragment_marker_composes_with_the_active_transform() {
         translate_paint_cmds_to_fragment(&leaf_splice(), &[], &[]).expect("leaf translation");
     let id = frag_r.register_fragment(fragment).expect("register");
 
-    // Marker envelope: backdrop, then a PushTransform (the enclosing
-    // box's space), then the marker at a content offset inside it.
     let mut commands = vec![fill(
         0.0,
         0.0,
@@ -263,7 +215,6 @@ fn place_retained_fragment_marker_composes_with_the_active_transform() {
     let marker_scene = translate_paint_list(&envelope).expect("marker translation");
     let got = render_bytes(&frag_r, &handles, &marker_scene);
 
-    // Flat reference: the leaf inlined at the composed position.
     let env_r = renderer(&handles);
     let flat =
         translate_paint_list(&envelope_with_leaf_at(54.0, 74.0)).expect("envelope translation");
@@ -280,9 +231,6 @@ fn place_retained_fragment_marker_composes_with_the_active_transform() {
     );
 }
 
-/// Epoch bump: the leaf repainted (paint_dirty), the host re-translates
-/// its splice and updates the fragment. Pixels must track the new
-/// content and exactly one extra lowering must happen.
 #[test]
 fn leaf_epoch_bump_updates_content() {
     let handles = boot().expect("wgpu boot");
@@ -293,7 +241,6 @@ fn leaf_epoch_bump_updates_content() {
 
     let _ = render_bytes(&frag_r, &handles, &fragment_scene(id, 30.0, 30.0));
 
-    // The "repaint": level fill drops to 40%.
     let mut repainted = leaf_splice();
     repainted[1] = fill(2.0, 2.0, 40.0, 22.0, ColorF::new(0.85, 0.35, 0.2, 1.0));
     let new_fragment =
@@ -302,9 +249,6 @@ fn leaf_epoch_bump_updates_content() {
 
     let got = render_bytes(&frag_r, &handles, &fragment_scene(id, 30.0, 30.0));
 
-    // Envelope reference for the repainted state. The leaf splice
-    // starts at commands[2] (after the backdrop and the PushTransform),
-    // so splice index 1 (the level fill) is commands[3].
     let env_r = renderer(&handles);
     let mut env = envelope_with_leaf_at(30.0, 30.0);
     env.commands[3] = fill(2.0, 2.0, 40.0, 22.0, ColorF::new(0.85, 0.35, 0.2, 1.0));

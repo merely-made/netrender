@@ -2,7 +2,6 @@ use super::*;
 
 mod content;
 
-/// Trivial PaintList impl for trait-bound and serialization tests.
 #[derive(Clone, Debug, Default, Deserialize, Serialize)]
 struct StubPaintList {
     viewport: DeviceIntSize,
@@ -39,10 +38,6 @@ fn primitive_flags_or_combines() {
 
 #[test]
 fn stub_paint_list_satisfies_trait_bounds() {
-    // Sized usage: this is the canonical dispatch shape. The trait
-    // isn't `dyn`-compatible (Clone + Serialize bounds aren't
-    // object-safe); engine-agnostic dispatch goes through the
-    // closed-set envelope downstream.
     fn assert_paint_list<L: PaintList>(_: &L) {}
     let list = StubPaintList::default();
     assert_paint_list(&list);
@@ -50,10 +45,6 @@ fn stub_paint_list_satisfies_trait_bounds() {
 
 #[test]
 fn paint_cmd_round_trips_through_json() {
-    // serde+derive being wired correctly is enough to validate the
-    // command surface. We round-trip through serde_json which only
-    // needs Serialize + Deserialize impls; if any item or spec is
-    // missing a derive, this fails to compile or to deserialize.
     let cmd = PaintCmd::DrawRect(RectItem {
         placement: CommonPlacement::new(box2d(0.0, 0.0, 100.0, 50.0)),
         color: ColorF::default(),
@@ -68,10 +59,6 @@ fn paint_cmd_round_trips_through_json() {
 
 #[test]
 fn external_texture_content_generation_defaults_none() {
-    // The PM-3 forward-looking field defaults to None; producers
-    // set it only when texture-as-source rather than compositor-
-    // pass. Pin the default so downstream lowering tests can rely
-    // on it.
     let item = ExternalTextureItem {
         placement: CommonPlacement::new(box2d(0.0, 0.0, 200.0, 200.0)),
         texture_key: 0xDEADBEEF,
@@ -150,7 +137,6 @@ fn image_resource_clone_shares_pixels_and_keeps_wire_shape() {
 
 #[test]
 fn engine_id_sentinels_are_stable() {
-    // These values cross IPC; renumbering them is a wire-break.
     assert_eq!(EngineId::GENET.0, 0);
     assert_eq!(EngineId::NEMATIC.0, 1);
     assert_eq!(EngineId::SCRYING.0, 2);

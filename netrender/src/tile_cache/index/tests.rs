@@ -1,9 +1,3 @@
-// Copyright 2026 Mark Alan Boykin
-// This Source Code Form is subject to the terms of the Mozilla Public
-// License, v. 2.0. If a copy of the MPL was not distributed with this
-// file, You can obtain one at https://mozilla.org/MPL/2.0/.
-// SPDX-License-Identifier: MPL-2.0
-
 use super::*;
 use crate::scene::{
     FontBlob, Glyph, ImageData, Scene, SceneClip, SceneLayer, ScenePath, SceneStroke,
@@ -19,8 +13,6 @@ fn grid() -> TileGrid {
     TileGrid::new(TILE, DIM.div_ceil(TILE), DIM.div_ceil(TILE))
 }
 
-/// Tiles whose hash differs between `a` and `b`, via the pre-E3
-/// per-tile rescan. This is the oracle.
 fn dirty_reference(a: &Scene, b: &Scene) -> Vec<(i32, i32)> {
     let g = grid();
     let mut out = Vec::new();
@@ -42,7 +34,6 @@ fn dirty_reference(a: &Scene, b: &Scene) -> Vec<(i32, i32)> {
     out
 }
 
-/// Same question, via the E3 index.
 fn dirty_fast(a: &Scene, b: &Scene) -> Vec<(i32, i32)> {
     let g = grid();
     let mut ia = FrameIndex::default();
@@ -70,8 +61,6 @@ fn assert_same_dirty_set(label: &str, a: &Scene, b: &Scene) {
     );
 }
 
-/// The pre-index tile filter, kept independent from `FrameIndex`: walk the
-/// complete painter-order stream and select each op using its world bounds.
 fn full_scan_op_indices(scene: &Scene, tile_rect: [f32; 4]) -> Vec<usize> {
     use crate::tile_cache::{
         aabb_intersects, world_aabb, world_aabb_glyph_run, world_aabb_gradient, world_aabb_image,
@@ -104,8 +93,6 @@ fn full_scan_op_indices(scene: &Scene, tile_rect: [f32; 4]) -> Vec<usize> {
                 }),
                 SceneOp::GlyphRun(run) => world_aabb_glyph_run(run, scene)
                     .is_some_and(|aabb| aabb_intersects(aabb, tile_rect)),
-                // Scope operations are global so every selected tile keeps
-                // a balanced stream and observes identical layer state.
                 SceneOp::PushLayer(_) | SceneOp::PopLayer => true,
                 SceneOp::Fragment(_) => true,
             };
@@ -194,8 +181,6 @@ fn indexed_scene_with_all_primitive_kinds() -> Scene {
         invert: false,
         transform_id: 0,
     }));
-    // Fragments normally bypass tile indexing, but the index conservatively
-    // treats a misplaced fragment op as global. Keep that contract covered.
     scene.place_fragment(7, Transform::IDENTITY);
 
     scene.push_layer(SceneLayer::clip(SceneClip::Rect {
@@ -208,8 +193,6 @@ fn indexed_scene_with_all_primitive_kinds() -> Scene {
     scene.ops.push(SceneOp::PopLayer);
     scene.ops.push(SceneOp::PopLayer);
 
-    // An empty shape has no derivable bounds and therefore is absent from
-    // every tile, unlike the globally retained layer scopes above.
     scene.push_shape_filled(
         ScenePath {
             ops: vec![PathOp::Close],
@@ -420,8 +403,6 @@ fn stroke_at(x0: f32, y0: f32, x1: f32, y1: f32, color: [f32; 4]) -> SceneStroke
     }
 }
 
-/// A scene touching every op kind the index bins, plus transforms
-/// and a nested layer scope.
 fn rich(nudge: f32, color: [f32; 4]) -> Scene {
     let mut s = Scene::new(DIM, DIM);
     let xf = s.push_transform(Transform::translate_2d(12.0 + nudge, 8.0));
@@ -491,9 +472,6 @@ fn agrees_on_scene_level_alpha_and_blend() {
     assert_same_dirty_set("root alpha", &a, &b);
 }
 
-/// Painter order is consumer push order, so reordering two
-/// primitives that share a tile changes the render and must change
-/// the hash. This is the property the bin/global merge exists for.
 #[test]
 fn agrees_when_two_overlapping_primitives_swap_order() {
     let mut a = Scene::new(DIM, DIM);
@@ -511,9 +489,6 @@ fn agrees_when_two_overlapping_primitives_swap_order() {
     assert_same_dirty_set("reordered overlapping rects", &a, &b);
 }
 
-/// Moving a primitive across a layer boundary changes the render.
-/// Concatenating bins after globals instead of merging would miss
-/// this.
 #[test]
 fn agrees_when_a_primitive_moves_across_a_layer_boundary() {
     let layer = || {
@@ -540,8 +515,6 @@ fn agrees_when_a_primitive_moves_across_a_layer_boundary() {
     assert_same_dirty_set("primitive crosses a layer boundary", &a, &b);
 }
 
-/// Primitives entirely outside the grid contribute to no tile, and
-/// one spanning the whole viewport contributes to all of them.
 #[test]
 fn agrees_on_out_of_bounds_and_full_bleed_primitives() {
     let mut a = Scene::new(DIM, DIM);
@@ -569,8 +542,6 @@ fn agrees_on_out_of_bounds_and_full_bleed_primitives() {
     assert_same_dirty_set("full-bleed change", &c, &d);
 }
 
-/// A zero-area primitive still sits in exactly one tile under the
-/// half-open intersection rule, and the cover range has to agree.
 #[test]
 fn agrees_on_degenerate_and_tile_aligned_primitives() {
     let mut a = Scene::new(DIM, DIM);

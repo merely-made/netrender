@@ -1,17 +1,3 @@
-// Copyright 2026 Mark Alan Boykin
-// This Source Code Form is subject to the terms of the Mozilla Public
-// License, v. 2.0. If a copy of the MPL was not distributed with this
-// file, You can obtain one at https://mozilla.org/MPL/2.0/.
-// SPDX-License-Identifier: MPL-2.0
-
-//! Pattern scaling render receipt (the CSS `background-size` path).
-//!
-//! `SceneOp::Pattern.scale` is `[sx, sy]` — the per-axis tile multiplier
-//! (a tile spans `image_w * sx` by `image_h * sy`). This GPU-readback test
-//! pins the actual rasterized geometry: an 8×32 two-band image scaled
-//! `[2, 2]` must tile as 16×64, so a single tile in a 16×64 extent puts the
-//! band boundary at y≈32, NOT y≈16. (The pre-fix translator dropped scale and
-//! tiled at native size; the bug was invisible to the CPU-only pc2 tests.)
 #![cfg(feature = "classic-vello")]
 
 use netrender::scene::{ScenePattern, Transform};
@@ -89,7 +75,6 @@ fn px(bytes: &[u8], x: u32, y: u32) -> [u8; 4] {
     [bytes[i], bytes[i + 1], bytes[i + 2], bytes[i + 3]]
 }
 
-/// 8×32 image: top half (y 0..16) lime, bottom half (y 16..32) aqua.
 fn two_band_image() -> ImageData {
     let (w, h) = (8u32, 32u32);
     let mut bytes = Vec::with_capacity((w * h * 4) as usize);
@@ -108,9 +93,6 @@ fn two_band_image() -> ImageData {
 
 const KEY: u64 = 0x01;
 
-/// Scale `[2, 2]` over the 8×32 image → a 16×64 tile. One tile fills the
-/// 16×64 extent at the origin: lime in y 0..32, aqua in y 32..64. The band
-/// boundary at y≈32 (not y≈16) is the proof the per-axis scale is honored.
 #[test]
 fn pc2b_scaled_pattern_tile_is_image_times_scale() {
     let mut scene = Scene::new(DIM, DIM);
@@ -127,7 +109,6 @@ fn pc2b_scaled_pattern_tile_is_image_times_scale() {
 
     let b = render_scene(&scene);
 
-    // Top band (lime) at y=8 and y=24 — both inside the 0..32 lime half.
     for y in [8, 24] {
         let p = px(&b, 8, y);
         assert!(
@@ -135,7 +116,6 @@ fn pc2b_scaled_pattern_tile_is_image_times_scale() {
             "lime at y={y}, got {p:?}"
         );
     }
-    // Bottom band (aqua) at y=40 and y=56 — inside the 32..64 aqua half.
     for y in [40, 56] {
         let p = px(&b, 8, y);
         assert!(
@@ -145,11 +125,6 @@ fn pc2b_scaled_pattern_tile_is_image_times_scale() {
     }
 }
 
-/// The same scaled pattern under a non-identity `world` transform (a
-/// translate, as genet emits for a positioned box). Reproduces the genet
-/// reftest exactly: extent is box-local `[0,0,16,64]`, `world` translates it
-/// down by 20. The tile must still be 16×64 (band boundary at world y≈52),
-/// proving `world` doesn't corrupt the per-axis brush scale.
 #[test]
 fn pc2b_scaled_pattern_under_world_translate() {
     let mut scene = Scene::new(DIM, DIM);
@@ -167,7 +142,6 @@ fn pc2b_scaled_pattern_under_world_translate() {
 
     let b = render_scene(&scene);
 
-    // world y = local y + 20. Lime half local 0..32 → world 20..52; aqua 52..84.
     for y in [28, 44] {
         let p = px(&b, 8, y);
         assert!(

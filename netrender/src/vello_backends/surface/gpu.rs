@@ -1,14 +1,3 @@
-// Copyright 2026 Mark Alan Boykin
-// This Source Code Form is subject to the terms of the Mozilla Public
-// License, v. 2.0. If a copy of the MPL was not distributed with this
-// file, You can obtain one at https://mozilla.org/MPL/2.0/.
-// SPDX-License-Identifier: MPL-2.0
-
-//! The GPU surface: two textures on the host's device, drawn by the sparse
-//! GPU renderer. Source-over batches draw onto the front texture; a batch
-//! that reads the retained pixels draws the front as its backdrop into the
-//! back texture, and the two swap. One renderer serves every surface.
-
 use super::{
     CpuSurface, SurfaceBatch, SurfaceError, SurfaceItem, SurfacePixmap, SurfaceReport,
     check_balanced, check_region,
@@ -28,12 +17,9 @@ use vello_sparse_common::{
     peniko::{BlendMode, Fill},
 };
 
-/// The texture id the retained pixels bind to in a backdrop recording.
 const BACKDROP: TextureId = TextureId(u64::MAX);
 const FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Unorm;
 
-/// The sparse GPU renderer and its scene, shared by every GPU surface on
-/// one device.
 pub struct GpuSurfaceRenderer {
     device: wgpu::Device,
     pub(super) queue: wgpu::Queue,
@@ -75,14 +61,11 @@ impl GpuSurfaceRenderer {
     }
 }
 
-/// A persistent GPU raster target. Its front texture is what compositing
-/// samples; it changes identity when a backdrop batch swaps.
 pub struct GpuSurface {
     front: wgpu::Texture,
     back: Option<wgpu::Texture>,
     width: u16,
     height: u16,
-    /// Image paints uploaded by the last batch, by pixmap identity.
     images: HashMap<usize, (Arc<SurfacePixmap>, wgpu::Texture)>,
     generation: u64,
 }
@@ -98,18 +81,12 @@ impl std::fmt::Debug for GpuSurface {
 }
 
 impl GpuSurface {
-    /// A transparent-black surface on the renderer's device.
-    ///
-    /// # Errors
-    /// `Size` when a side is zero, above `u16::MAX`, or above the device's
-    /// texture limit.
     pub fn new(r: &GpuSurfaceRenderer, width: u32, height: u32) -> Result<Self, SurfaceError> {
         let (w, h) = surface_size(width, height)?;
         let limit = r.device.limits().max_texture_dimension_2d;
         if width > limit || height > limit {
             return Err(SurfaceError::Size { width, height });
         }
-        // New textures start zeroed: transparent black.
         let front = target(&r.device, w, h);
         Ok(Self {
             front,
@@ -121,10 +98,6 @@ impl GpuSurface {
         })
     }
 
-    /// A GPU copy of a CPU surface's pixels.
-    ///
-    /// # Errors
-    /// As [`GpuSurface::new`].
     pub fn upload(r: &GpuSurfaceRenderer, cpu: &CpuSurface) -> Result<Self, SurfaceError> {
         let mut surface = Self::new(r, u32::from(cpu.width()), u32::from(cpu.height()))?;
         write_region(
@@ -145,21 +118,14 @@ impl GpuSurface {
         self.height
     }
 
-    /// Bumped by every change to the pixels.
     pub fn generation(&self) -> u64 {
         self.generation
     }
 
-    /// The texture holding the current pixels, premultiplied RGBA8.
     pub fn texture(&self) -> &wgpu::Texture {
         &self.front
     }
 
-    /// Draw a batch onto the existing pixels and submit it. Refusals and
-    /// errors are as [`CpuSurface::apply`].
-    ///
-    /// # Errors
-    /// `Device` when the renderer rejects the recording.
     pub fn apply(
         &mut self,
         r: &mut GpuSurfaceRenderer,
@@ -282,11 +248,6 @@ impl GpuSurface {
         })
     }
 
-    /// Copy premultiplied RGBA8 pixels out of `[x, y, width, height]`.
-    /// This waits for the GPU.
-    ///
-    /// # Errors
-    /// `Region` as [`CpuSurface::read`], `Device` when the readback fails.
     pub fn read(
         &self,
         r: &GpuSurfaceRenderer,
@@ -297,10 +258,6 @@ impl GpuSurface {
         super::readback::read(&r.device, &r.queue, &self.front, region, out)
     }
 
-    /// A CPU surface holding these pixels. This waits for the GPU.
-    ///
-    /// # Errors
-    /// As [`CpuSurface::new`] and [`GpuSurface::read`].
     pub fn download(&self, r: &GpuSurfaceRenderer) -> Result<CpuSurface, SurfaceError> {
         let (w, h) = (u32::from(self.width), u32::from(self.height));
         let mut pixels = vec![0; w as usize * h as usize * 4];
@@ -310,11 +267,6 @@ impl GpuSurface {
         Ok(cpu)
     }
 
-    /// Replace pixels in `[x, y, width, height]` with premultiplied RGBA8,
-    /// without compositing.
-    ///
-    /// # Errors
-    /// As [`CpuSurface::write`].
     pub fn write(
         &mut self,
         r: &GpuSurfaceRenderer,
@@ -335,7 +287,6 @@ impl GpuSurface {
         Ok(())
     }
 
-    /// Clear to transparent black.
     pub fn clear(&mut self, r: &GpuSurfaceRenderer) {
         let mut encoder = r.device.create_command_encoder(&Default::default());
         let view = self.front.create_view(&Default::default());
@@ -357,8 +308,6 @@ impl GpuSurface {
     }
 }
 
-/// The GPU scene as a recorder: images bind as external textures in the
-/// order the recording first meets them.
 struct GpuRecorder<'a> {
     ready: &'a std::collections::HashMap<usize, (TextureId, wgpu::Texture)>,
     scene: &'a mut vello_hybrid::Scene,

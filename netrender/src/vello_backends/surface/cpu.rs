@@ -1,11 +1,3 @@
-// Copyright 2026 Mark Alan Boykin
-// This Source Code Form is subject to the terms of the Mozilla Public
-// License, v. 2.0. If a copy of the MPL was not distributed with this
-// file, You can obtain one at https://mozilla.org/MPL/2.0/.
-// SPDX-License-Identifier: MPL-2.0
-
-//! The CPU surface: a persistent premultiplied pixmap, the reference output.
-
 use super::{
     SurfaceBatch, SurfaceError, SurfaceItem, SurfacePixmap, SurfaceReport, check_balanced,
     check_region,
@@ -22,8 +14,6 @@ use vello_sparse_common::{
     pixmap::PixelMetadata,
 };
 
-/// A persistent CPU raster target. Single-threaded, because the sparse CPU
-/// renderer implements filter layers only on its single-threaded dispatcher.
 pub struct CpuSurface {
     pixmap: SurfacePixmap,
     context: RenderContext,
@@ -42,10 +32,6 @@ impl std::fmt::Debug for CpuSurface {
 }
 
 impl CpuSurface {
-    /// A transparent-black surface.
-    ///
-    /// # Errors
-    /// `Size` when a side is zero or above `u16::MAX`, or the pixels cannot be allocated.
     pub fn new(width: u32, height: u32) -> Result<Self, SurfaceError> {
         let (w, h) = surface_size(width, height)?;
         let bytes = usize::from(w) * usize::from(h) * 4;
@@ -56,8 +42,6 @@ impl CpuSurface {
         drop(probe);
         Ok(Self {
             pixmap: SurfacePixmap::new(w, h),
-            // num_threads 0 keeps the single-threaded dispatcher even when
-            // feature unification turns multithreading on.
             context: RenderContext::new_with(
                 w,
                 h,
@@ -79,7 +63,6 @@ impl CpuSurface {
         self.pixmap.height()
     }
 
-    /// Bumped by every change to the pixels.
     pub fn generation(&self) -> u64 {
         self.generation
     }
@@ -88,14 +71,6 @@ impl CpuSurface {
         &self.pixmap
     }
 
-    /// Draw a batch onto the existing pixels. A draw, or a layer with its
-    /// contents, whose geometry cannot be flattened is refused alone and
-    /// reported; the rest draw.
-    ///
-    /// # Errors
-    /// `UnbalancedLayers` when layers do not nest, `Size` when the backdrop
-    /// copy cannot be allocated, `Unflattenable` when a segment still fails
-    /// after refusals. Nothing of that segment is drawn; earlier segments stay.
     pub fn apply(&mut self, batch: &SurfaceBatch) -> Result<SurfaceReport, SurfaceError> {
         self.apply_at(batch, 0)
     }
@@ -157,7 +132,6 @@ impl CpuSurface {
         };
         self.context
             .render_with(&mut self.pixmap, &mut self.resources, settings);
-        // Drop the recording's references to the backdrop and image paints.
         self.context.reset();
         self.generation = self.generation.wrapping_add(1);
         Ok(SurfaceReport {
@@ -166,10 +140,6 @@ impl CpuSurface {
         })
     }
 
-    /// Copy premultiplied RGBA8 pixels out of `[x, y, width, height]`.
-    ///
-    /// # Errors
-    /// `Region` when the rectangle leaves the surface or `out` has the wrong length.
     pub fn read(&self, region: [u32; 4], out: &mut [u8]) -> Result<(), SurfaceError> {
         let size = (self.width(), self.height());
         check_region(size, region, out.len())?;
@@ -177,13 +147,6 @@ impl CpuSurface {
         Ok(())
     }
 
-    /// Replace pixels in `[x, y, width, height]` with premultiplied RGBA8,
-    /// without compositing.
-    ///
-    /// # Errors
-    /// `Region` when the rectangle leaves the surface or `pixels` has the
-    /// wrong length, `NotPremultiplied` when a colour channel exceeds its
-    /// alpha. Nothing is written on error.
     pub fn write(&mut self, region: [u32; 4], pixels: &[u8]) -> Result<(), SurfaceError> {
         let size = (self.width(), self.height());
         check_region(size, region, pixels.len())?;
@@ -202,7 +165,6 @@ impl CpuSurface {
         Ok(())
     }
 
-    /// Clear to transparent black.
     pub fn clear(&mut self) {
         self.pixmap.data_as_u8_slice_mut().fill(0);
         self.pixmap.set_may_have_transparency(true);
@@ -230,7 +192,6 @@ impl CpuSurface {
     }
 }
 
-/// The CPU context as a recorder: images sample their pixmaps directly.
 struct CpuRecorder<'a> {
     ready: &'a std::collections::HashMap<usize, Arc<SurfacePixmap>>,
     context: &'a mut RenderContext,
@@ -298,7 +259,6 @@ impl Recorder for CpuRecorder<'_> {
     }
 }
 
-/// Copy a region out of a row-major RGBA8 buffer of width `stride`.
 fn copy_rows(source: &[u8], stride: u16, [x, y, w, h]: [u32; 4], out: &mut [u8]) {
     let row_bytes = w as usize * 4;
     for row in 0..h as usize {

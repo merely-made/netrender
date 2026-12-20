@@ -1,19 +1,3 @@
-// Copyright 2026 Mark Alan Boykin
-// This Source Code Form is subject to the terms of the Mozilla Public
-// License, v. 2.0. If a copy of the MPL was not distributed with this
-// file, You can obtain one at https://mozilla.org/MPL/2.0/.
-// SPDX-License-Identifier: MPL-2.0
-
-//! Opt-in RG1 repeated-plan measurement.
-//!
-//! Run with `cargo test -p netrender --lib rg_measurement -- --ignored
-//! --nocapture`. This is intentionally ignored: it needs a physical wgpu
-//! adapter and is a measurement receipt, not a default correctness test.
-//! Each row uses one booted device, 16 warmups, and 64 measured iterations.
-//! The measured plan is the same crate-local graph used by
-//! `Renderer::build_box_shadow_mask`; the public wrapper is not looped because
-//! it retains registered Vello image handles for tile-cache correctness.
-
 use std::time::{Duration, Instant};
 
 use netrender_device::render_graph::ExecutionReport;
@@ -68,9 +52,6 @@ fn wait_for_completion(renderer: &Renderer) -> Duration {
 }
 
 fn run_once(renderer: &Renderer, workload: &Workload) -> (Sample, wgpu::Texture) {
-    // The production graph has no imported physical image. `binding` is
-    // therefore explicitly zero, rather than pretending that callback bind
-    // groups are a separate phase: those are created while encoding each task.
     let graph_started = Instant::now();
     let (plan, output) = renderer.build_box_shadow_plan(
         workload.dim,
@@ -91,13 +72,8 @@ fn run_once(renderer: &Renderer, workload: &Workload) -> (Sample, wgpu::Texture)
     let (texture, report) = renderer.execute_box_shadow_plan(plan, output);
     let execute_elapsed = execute_started.elapsed();
     let accounted = report.allocate_duration + report.encode_duration + report.submit_duration;
-    // Residual execute work includes imported-binding validation (empty for
-    // this workload), encoder/map setup, and report assembly. Keep it named as
-    // an unattributed overhead rather than presenting it as one precise phase.
     let execute_overhead = execute_elapsed.saturating_sub(accounted);
     let completion = wait_for_completion(renderer);
-    // Plan compilation happens inside build_box_shadow_plan. Keep it in the
-    // explicit compile column, rather than charging it to graph construction.
     let construction = graph_build_inclusive.saturating_sub(report.compile_duration);
 
     (
@@ -314,8 +290,6 @@ fn rg1_repeated_box_shadow_measurement() {
         let mut samples = Vec::with_capacity(SAMPLES);
         for _ in 0..SAMPLES {
             let (sample, texture) = run_once(&renderer, &workload);
-            // Each iteration has completed before its output is dropped. This
-            // keeps the timed loop from retaining physical outputs.
             drop(texture);
             samples.push(sample);
         }
@@ -326,7 +300,6 @@ fn rg1_repeated_box_shadow_measurement() {
             "measurement workload must retain repeated-plan structural pressure"
         );
         print_row(&workload, &samples);
-        // Keep the pixel/readback oracle outside the timed sample set.
         let (_oracle_sample, oracle_output) = run_once(&renderer, &workload);
         assert_mask_oracle(&renderer, &oracle_output, workload.dim);
         drop(oracle_output);

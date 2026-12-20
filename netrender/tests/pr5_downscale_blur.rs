@@ -1,19 +1,3 @@
-// Copyright 2026 Mark Alan Boykin
-// This Source Code Form is subject to the terms of the Mozilla Public
-// License, v. 2.0. If a copy of the MPL was not distributed with this
-// file, You can obtain one at https://mozilla.org/MPL/2.0/.
-// SPDX-License-Identifier: MPL-2.0
-
-//! Roadmap R5 — downscale-blur cascade receipts.
-//!
-//! Two receipt classes:
-//!
-//! 1. **Pure CPU**: planner heuristic — `level` is 1 for radii ≤ 28,
-//!    powers of 2 beyond, capped at 8.
-//! 2. **GPU smoke**: render box-shadow masks at radii 16 / 64 / 96
-//!    and verify that the blurred edge actually widens (no σ-clip
-//!    artifact at radius 64). Skipped vacuously without a working
-//!    wgpu adapter.
 #![cfg(feature = "classic-vello")]
 
 mod gpu_smoke {
@@ -22,9 +6,6 @@ mod gpu_smoke {
     const DIM: u32 = 256;
     const TILE_SIZE: u32 = 64;
 
-    /// Render a box-shadow mask at the given blur radius and read
-    /// back the alpha channel of a horizontal scanline through the
-    /// vertical center.
     fn shadow_alpha_scanline(blur_radius: f32) -> Vec<u8> {
         let handles = boot().expect("wgpu boot");
         let renderer = create_netrender_instance(
@@ -37,16 +18,11 @@ mod gpu_smoke {
         )
         .expect("create_netrender_instance");
 
-        // 96×96 box centered in DIM×DIM, no rounded corners.
         let inset = (DIM as f32 - 96.0) * 0.5;
         let bounds = [inset, inset, DIM as f32 - inset, DIM as f32 - inset];
 
         renderer.build_box_shadow_mask(1, DIM, bounds, 0.0, blur_radius, false);
 
-        // Pull the registered mask out via vello's atlas isn't
-        // straightforward; instead, render the mask through a Scene
-        // with a SceneImage referencing the registered key, into a
-        // standard target, and read back.
         use netrender::{ColorLoad, Scene};
         let mut scene = Scene::new(DIM, DIM);
         scene.push_image_full(
@@ -88,25 +64,18 @@ mod gpu_smoke {
 
         let row = DIM / 2;
         let row_start = (row * DIM * 4) as usize;
-        // Take the alpha (= R, since the mask is white-on-black) of
-        // each pixel along the scanline.
         bytes[row_start..row_start + (DIM * 4) as usize]
             .chunks_exact(4)
             .map(|c| c[0])
             .collect()
     }
 
-    /// Width of the edge transition zone in pixels — the count of
-    /// scanline pixels with alpha strictly between `low` and `high`.
-    /// Bigger blur → wider transition.
     fn edge_transition_width(scanline: &[u8], low: u8, high: u8) -> usize {
         scanline.iter().filter(|&&v| v > low && v < high).count()
     }
 
     #[test]
     fn pr5_blur_64_widens_edge_more_than_blur_16() {
-        // If wgpu boot fails (no GPU), this test will panic with a
-        // clear "wgpu boot" message — same shape as p7prime tests.
         let small = shadow_alpha_scanline(16.0);
         let large = shadow_alpha_scanline(64.0);
 
@@ -118,12 +87,6 @@ mod gpu_smoke {
             small_width, large_width
         );
 
-        // Blur 64 should produce a noticeably wider transition than
-        // blur 16. Without R5's downscale path, the cascade σ-clips
-        // around radius 28; the edge would be barely wider for
-        // radius 64 than for radius 28. With downscale at level 4
-        // (radius 64 → scaled 16 → fits in single-level cap), the
-        // blur reaches its target σ.
         assert!(
             large_width > small_width + 10,
             "blur=64 edge width ({}) should be substantially > blur=16 width ({}) — expected at least +10 px",
@@ -133,15 +96,6 @@ mod gpu_smoke {
 
     #[test]
     fn pr5_blur_64_paints_visible_alpha() {
-        // Sanity: even at large blur, the result has nonzero alpha
-        // somewhere along the scanline. If R5's downscale path was
-        // emitting all-zeros (wgpu validation error, feedback loop,
-        // or extent mismatch), max alpha would be ~0.
-        //
-        // Note: a wider blur reduces peak alpha because the same
-        // total mass spreads further. We don't assert "high" peak
-        // — we just assert "any" paint, which proves the pipeline
-        // actually executed.
         let r64 = shadow_alpha_scanline(64.0);
         let max_alpha = r64.iter().copied().max().unwrap_or(0);
         let total_paint: u64 = r64.iter().map(|&v| v as u64).sum();

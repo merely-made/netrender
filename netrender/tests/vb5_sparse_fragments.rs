@@ -1,10 +1,3 @@
-// Copyright 2026 Mark Alan Boykin
-// This Source Code Form is subject to the terms of the Mozilla Public
-// License, v. 2.0. If a copy of the MPL was not distributed with this
-// file, You can obtain one at https://mozilla.org/MPL/2.0/.
-// SPDX-License-Identifier: MPL-2.0
-
-//! Source-retention correctness. All tests are CPU-only, even in combined builds.
 #![cfg(any(feature = "vello-cpu", feature = "vello-hybrid"))]
 use netrender::{Scene, SceneFragment, SceneOp, SceneLayer, SceneFilter, Transform};
 use netrender::vello_backends::{
@@ -39,7 +32,6 @@ fn keys_generations_removal_and_budgets() {
     assert_eq!(registry.generation(id), Some(1));
     let mut frame = Scene::new(64, 64);
     frame.place_fragment(id, Transform::IDENTITY);
-    // Another registry cannot alias the ID, even when it has its own first entry.
     let mut foreign = self::registry();
     let foreign_id = foreign.register_fragment(red()).unwrap();
     assert_ne!(id, foreign_id);
@@ -239,7 +231,6 @@ mod cpu {
             .register_fragment(SceneFragment::from_scene(original))
             .unwrap();
         let mut frame = Scene::new(64, 64);
-        // Exercise palette remapping with an unused independent parent font.
         frame.push_font(FontBlob {
             data: Blob::new(Arc::new(FONT.to_vec())),
             index: 0,
@@ -264,7 +255,6 @@ mod cpu {
         assert_eq!(pixel(next.data_as_u8_slice(), 20, 8), [0, 255, 0, 255]);
         assert_eq!(pixel(first.data_as_u8_slice(), 20, 8), [0, 0, 255, 255]);
         assert_eq!(cpu.stats().hydrated_images, images.hydrated_images + 1);
-        // A conflicting shared key refuses without mutating admitted resources.
         frame.set_image_source(73, ImageData::from_bytes(1, 1, vec![255; 4]));
         let before = cpu.stats();
         let before_text = cpu.text_stats();
@@ -307,7 +297,6 @@ mod cpu {
         assert_eq!(pixel(bytes, 24, 16), [128, 0, 0, 128]);
         assert_eq!(pixel(bytes, 28, 16), [0; 4]);
         assert_eq!(pixel(bytes, 4, 4), [0; 4]);
-        // With no parent clip the moved local clip ends at x=32, not x=8.
         let mut frame = Scene::new(64, 64);
         frame.place_fragment(
             id,
@@ -350,7 +339,6 @@ mod cpu {
         assert!(cpu.render(&expanded).is_err());
         assert_eq!(cpu.stats(), before);
         assert_eq!(cpu.text_stats(), text);
-        // A missing parent font must not become valid by appending fragment fonts.
         let mut malformed = Scene::new(64, 64);
         malformed.push_glyph_run(1, 16., vec![], [1.; 4]);
         malformed.place_fragment(id, Transform::IDENTITY);

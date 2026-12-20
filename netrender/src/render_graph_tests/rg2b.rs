@@ -1,17 +1,3 @@
-// Copyright 2026 Mark Alan Boykin
-// This Source Code Form is subject to the terms of the Mozilla Public
-// License, v. 2.0. If a copy of the MPL was not distributed with this
-// file, You can obtain one at https://mozilla.org/MPL/2.0/.
-// SPDX-License-Identifier: MPL-2.0
-
-//! RG2b execution-shape receipt.
-//!
-//! The filter-bearing direct Scene remains a Classic semantic proof and a
-//! typed Hybrid/CPU refusal in `rg2a_scene_corpus`. This receipt deliberately
-//! uses a separate filter-free producer fixture to prove that the three
-//! participation labels can feed one downstream image topology. It does not
-//! claim that sparse backends silently execute Classic's filter preprocessor.
-
 use netrender_device::render_graph::{
     ImageLoad, ImageUse, RenderGraph, TransientImageDesc, image_render_commands,
 };
@@ -200,8 +186,6 @@ fn rg2b_three_execution_shapes_share_downstream_readback() {
     let device = renderer.wgpu_device.core.device.clone();
     let queue = renderer.wgpu_device.core.queue.clone();
 
-    // Classic is deliberately an opaque submission: Vello owns its submit,
-    // and the graph starts from the initialized producer texture afterward.
     let classic_producer = producer_target(
         &device,
         wgpu::TextureUsages::STORAGE_BINDING
@@ -244,8 +228,6 @@ fn rg2b_three_execution_shapes_share_downstream_readback() {
     assert!(read_center(&renderer, &classic_output)[2] > 80);
     drop(classic_output);
 
-    // Hybrid receives the graph-owned encoder and records its raster work
-    // before the same downstream plan encodes its blur pass.
     let hybrid_producer = producer_target(
         &device,
         wgpu::TextureUsages::RENDER_ATTACHMENT
@@ -314,8 +296,6 @@ fn rg2b_three_execution_shapes_share_downstream_readback() {
     assert!(hybrid_dump.contains("rasterizer=Hybrid execution_boundary=encoder_batch"));
     drop(hybrid_output);
 
-    // CPU is outside the graph. Its named ready upload/import is a queue
-    // upload into the same-device producer texture before graph execution.
     let cpu_producer = producer_target(
         &device,
         wgpu::TextureUsages::RENDER_ATTACHMENT
@@ -402,8 +382,6 @@ fn rg2b_dump_names_three_execution_boundaries_over_one_topology() {
 #[cfg(all(feature = "vello-all", not(target_arch = "wasm32")))]
 fn combined_filter_scene() -> crate::Scene {
     let mut scene = crate::Scene::new(64, 64);
-    // A hard color boundary makes backdrop blur observable beneath the
-    // semi-transparent filtered layer.
     scene.push_rect(0.0, 0.0, 32.0, 64.0, [0.0, 0.0, 1.0, 1.0]);
     scene.push_rect(32.0, 0.0, 64.0, 64.0, [1.0, 1.0, 0.0, 1.0]);
     let mut layer = crate::SceneLayer::clip(crate::SceneClip::Rect {
@@ -414,8 +392,6 @@ fn combined_filter_scene() -> crate::Scene {
     layer.backdrop_filter = Some(crate::SceneFilter::Blur(8.0));
     layer.filters.push(crate::SceneFilter::Invert(1.0));
     scene.push_layer(layer);
-    // Partial alpha leaves the backdrop visible beneath the element filter,
-    // making both halves of the combined operation causally observable.
     scene.push_rect(16.0, 8.0, 48.0, 56.0, [1.0, 0.0, 0.0, 0.35]);
     scene.pop_layer();
     scene

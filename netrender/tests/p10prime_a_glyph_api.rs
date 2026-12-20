@@ -1,17 +1,3 @@
-// Copyright 2026 Mark Alan Boykin
-// This Source Code Form is subject to the terms of the Mozilla Public
-// License, v. 2.0. If a copy of the MPL was not distributed with this
-// file, You can obtain one at https://mozilla.org/MPL/2.0/.
-// SPDX-License-Identifier: MPL-2.0
-
-//! Phase 10a' — text Scene API plumbing (no real font / GPU
-//! rasterization yet; that's 10b').
-//!
-//! Receipts at the data-structure level: the API compiles, the
-//! font palette indexes correctly, the tile cache hashes glyph
-//! runs without panicking, and the dirty-tile-detection algorithm
-//! reacts to glyph-run mutations.
-
 use std::sync::Arc;
 
 use netrender::{FontBlob, Glyph, Scene, TileCache, peniko::Blob};
@@ -19,7 +5,6 @@ use netrender::{FontBlob, Glyph, Scene, TileCache, peniko::Blob};
 #[test]
 fn p10a_01_font_palette_starts_at_one() {
     let scene = Scene::new(64, 64);
-    // Index 0 is the reserved no-font sentinel.
     assert_eq!(
         scene.fonts.len(),
         1,
@@ -86,9 +71,6 @@ fn p10a_03_push_glyph_run_storage() {
 
 #[test]
 fn p10a_04_tile_cache_hashes_glyph_runs() {
-    // Build a scene with one glyph run; verify TileCache::invalidate
-    // doesn't panic when hashing the run (the hash function reads
-    // font_id + glyph positions, no font data needed).
     let mut scene = Scene::new(64, 64);
     let id = scene.push_font(FontBlob {
         data: Blob::new(Arc::new(vec![0u8; 100])),
@@ -107,8 +89,6 @@ fn p10a_04_tile_cache_hashes_glyph_runs() {
 
     let mut tc = TileCache::new(32);
     let dirty = tc.invalidate(&scene);
-    // Glyph at (16, 16) inflated by font_size = 16 → AABB
-    // (0, 0)–(32, 32). With 32-pixel tiles, that's tile (0, 0).
     assert!(
         !dirty.is_empty(),
         "first frame with one glyph run should report dirty tiles"
@@ -117,9 +97,6 @@ fn p10a_04_tile_cache_hashes_glyph_runs() {
 
 #[test]
 fn p10a_05_changing_glyph_invalidates_tile() {
-    // Render twice with the same glyph; second frame reports zero
-    // dirty. Then change one glyph's position; the next frame
-    // reports a non-empty dirty list.
     let id_font = 1u32;
     let mk_scene = |x: f32| {
         let mut s = Scene::new(64, 64);
@@ -146,7 +123,7 @@ fn p10a_05_changing_glyph_invalidates_tile() {
         "re-invalidate with unchanged scene: zero dirty tiles"
     );
 
-    let scene_b = mk_scene(20.0); // moved 4px right
+    let scene_b = mk_scene(20.0);
     let dirty_changed = tc.invalidate(&scene_b);
     assert!(
         !dirty_changed.is_empty(),

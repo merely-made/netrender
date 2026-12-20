@@ -1,24 +1,3 @@
-// Copyright 2026 Mark Alan Boykin
-// This Source Code Form is subject to the terms of the Mozilla Public
-// License, v. 2.0. If a copy of the MPL was not distributed with this
-// file, You can obtain one at https://mozilla.org/MPL/2.0/.
-// SPDX-License-Identifier: MPL-2.0
-
-//! Roadmap C2 — `SceneOp::Pattern` (repeated-tile fill) receipts.
-//!
-//! Pure CPU. Verifies:
-//!
-//! 1. `Scene::push_pattern` appends a `SceneOp::Pattern` op with
-//!    sane defaults (identity transform, no clip).
-//! 2. The op carries the supplied `tile`, `extent`, and `scale`.
-//! 3. `iter_*` filter helpers don't see Pattern as a Rect / Image
-//!    (defensive sanity).
-//! 4. Tile-cache hashing: changing `tile`, `extent`, or `scale`
-//!    invalidates the tile.
-//! 5. Hit testing: a point inside the pattern's `extent` rect
-//!    registers a hit with `HitOpKind::Pattern`; outside misses.
-//! 6. `dump_ops()` (A1 inspector) labels the new op as `Pattern`.
-
 use std::sync::Arc;
 
 use netrender::peniko::Blob;

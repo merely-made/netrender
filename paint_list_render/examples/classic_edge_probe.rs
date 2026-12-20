@@ -1,10 +1,3 @@
-// Copyright 2026 Mark Alan Boykin
-// SPDX-License-Identifier: MPL-2.0
-//! Finite Classic edge isolation: classic_edge_probe OUTDIR cpu|classic|gpu|all
-//! [--case NAME] [--bundle PATH --producer KEY --glyph-op INDEX].
-//! CPU mode never initializes a GPU. All GPU submissions/readbacks are bounded
-//! by their own five-second deadline. Diagnostic receipt flags are authoritative;
-//! a completed diagnostic exits zero even when parity remains red.
 #![cfg(feature = "resource-bundle")]
 #[path = "classic_edge_probe/fixtures.rs"]
 mod fixtures;
@@ -162,8 +155,6 @@ fn render(scene: &Scene, backend: &str, receipt: &mut Value) -> Result<Vec<u8>> 
             depth_or_array_layers: 1,
         },
     );
-    // Dedicated device and this exact submission bound completion to our own work.
-    // Queue ordering puts our render before this copy, with one five-second deadline.
     let submission = handles.queue.submit([encoder.finish()]);
     let slice = buffer.slice(..);
     let (sender, receiver) = std::sync::mpsc::channel();
@@ -202,9 +193,6 @@ fn render(scene: &Scene, backend: &str, receipt: &mut Value) -> Result<Vec<u8>> 
 
 fn premultiplied(bytes: &[u8], backend: &str) -> Vec<u8> {
     let mut out = bytes.to_vec();
-    // Classic fine.wgsl explicitly separates RGB from alpha before textureStore.
-    // CPU/GPU sparse pixmaps keep premultiplied bytes. Compare in premultiplied
-    // encoded-sRGB space while retaining and comparing every alpha byte.
     if backend == "classic" {
         for p in out.chunks_exact_mut(4) {
             let alpha = u16::from(p[3]);
@@ -243,10 +231,6 @@ fn write_png(path: &Path, w: u32, h: u32, bytes: &[u8]) -> Result<()> {
     e.write_header()?.write_image_data(bytes)?;
     Ok(())
 }
-/// Classify an edge solely from the CPU reference: a one-pixel neighborhood
-/// with any RGBA variation >8. Thresholds are recorded separately from exact
-/// capture/translation/resource identity. A large error at even one interior
-/// pixel refuses acceptance; alpha never becomes opaque for comparison.
 fn comparison(reference: &[u8], actual: &[u8], w: u32, h: u32) -> Value {
     let mut edge_pixels = 0;
     let mut interior_pixels = 0;
@@ -345,7 +329,6 @@ fn run() -> Result<()> {
         if let Some(index) = option(&args, "--glyph-op")? {
             let mut glyphs = fixtures::glyph_cases(&producer.scene, index.parse()?)?;
             for case in &mut glyphs {
-                // Record only source font hashes, never font-bearing Scene data.
                 case.details["font_sha256"] = json!(
                     producer
                         .scene

@@ -9,24 +9,10 @@ description = "wgpu-native scene renderer: a retained Scene of paint ops rasteri
 edition = "2021"
 
 [features]
-# The GPU tier and the shipping Classic renderer. Both are additive: with
-# neither, the scene vocabulary and the sparse CPU renderer still build,
-# for workers and other device-free consumers.
 default = ["wgpu", "classic-vello"]
-# The wgpu device, Renderer shell, tile cache, filters and external textures.
-# The vello crate comes with it because Renderer signatures name its types;
-# without `classic-vello` its rasterizer code is not linked.
 wgpu = ["dep:wgpu", "dep:vello", "netrender_device/wgpu"]
-# Classic Vello rasterization. A native build with `wgpu` must have it:
-# Renderer presents through Classic everywhere but wasm32 browser artifacts.
 classic-vello = ["wgpu"]
-# Inert since 0.3.1, kept for semver: leave out `classic-vello` instead.
 without-classic-vello = []
-# Roadmap A2 — Scene capture / replay support. Adds serde derives to
-# Scene types and exposes `Scene::snapshot_postcard` /
-# `replay_postcard` (small/fast binary fixtures) and
-# `Scene::snapshot_json` / `replay_json` (human-readable, cross-tool).
-# Both formats round-trip identically; choose by audience.
 serde = [
     "dep:serde",
     "dep:serde_json",
@@ -34,31 +20,16 @@ serde = [
     "peniko/serde",
     "netrender_device/serde",
 ]
-# Roadmap R9-canary — opt-in test that asserts vello's GPU compute
-# path honors `peniko::Gradient::interpolation_cs`. Today the test
-# **fails** (the GPU path ignores the field per rasterizer §3.3); CI
-# runs `cargo test --features linear-light-canary` on vello-bumps
-# expecting failure. The day the canary turns **green**, R9 (the
-# `Scene::interpolation_color_space` wrap) becomes pickable. The
-# canary feature is gated so default builds stay clean.
 linear-light-canary = []
-# Experimental alternate realizations of the same Netrender Scene.
-# Classic remains the shipping renderer; these features admit only
-# scene operations whose sparse-strips behavior is explicit.
 vello-cpu = ["dep:vello_cpu", "dep:vello_sparse_common", "dep:vello_sparse_text"]
 vello-hybrid = ["wgpu", "dep:vello_hybrid", "dep:vello_sparse_common", "dep:vello_sparse_text"]
-# Current upstream renderer name; vello-hybrid remains a compatibility alias.
 vello-gpu = ["vello-hybrid"]
-# Direct browser WebGL2; it shares the sparse provider and outline text types.
 vello-webgl = ["dep:vello_hybrid", "vello_hybrid/webgl", "dep:vello_sparse_common", "dep:vello_sparse_text", "dep:web-sys", "dep:wasm-bindgen"]
 vello-all = ["vello-cpu", "vello-gpu"]
 
 [dependencies]
 paint_list_api = { version = "0.2.0", path = "../paint_list_api" }
 log.workspace = true
-# Host-neutral tracing FACADE. The library only EMITS one span/event on the
-# load-bearing per-frame render op; the consuming app (e.g. meerkat) installs
-# the subscriber and chooses the level. netrender never depends on the app.
 tracing = "0.1"
 wgpu = { workspace = true, features = ["std", "parking_lot", "wgsl"], optional = true }
 netrender_device = { version = "0.2.1", path = "../netrender_device", default-features = false }
@@ -66,32 +37,18 @@ vello = { workspace = true, features = ["wgpu", "bump_estimate"], optional = tru
 vello_cpu = { workspace = true, features = ["std", "u8_pipeline", "text"], optional = true }
 vello_hybrid = { workspace = true, features = ["std", "wgpu", "text", "all_shader_features"], optional = true }
 vello_sparse_common = { workspace = true, features = ["std"], optional = true }
-# Same source/type identity as the sparse renderers; Hybrid does not re-export Glyph.
 vello_sparse_text = { package = "netrender-glifo", version = ">=0.5.1,<0.6.0", default-features = false, features = ["std"], optional = true }
-# Roadmap R1 — per-glyph hit testing uses skrifa::metrics::GlyphMetrics
-# to query real font-supplied glyph bounds instead of the em-box
-# approximation. Pinned at the same minor as Vello's transitive
-# dependency so Cargo unifies the renderer and glyph preparation version.
 skrifa.workspace = true
-# Direct peniko dep with the `serde` feature, used only when this crate's
-# `serde` feature is on. Vello pulls peniko transitively but does not forward
-# its serde feature; we re-import the same version with `serde` enabled so
-# `peniko::Blob` round-trips through our custom (de)serializer.
 peniko.workspace = true
 serde = { workspace = true, optional = true }
 serde_json = { version = "1", optional = true }
 postcard = { version = "1", features = ["alloc"], optional = true }
 
-# Backend features are per-target (mirrors netrender_device): native
-# gets the platform backends, wasm32 gets the WebGPU backend.
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 wgpu = { workspace = true, features = ["dx12", "metal", "vulkan"], optional = true }
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 wgpu = { workspace = true, features = ["webgpu"], optional = true }
-# std::time::Instant panics on wasm32-unknown-unknown; web-time is the
-# drop-in replacement backed by performance.now(). Used by the frame
-# profiling spans and the per-frame render diagnostic.
 web-time = "1"
 web-sys = { version = "0.3", features = ["HtmlCanvasElement", "WebGl2RenderingContext", "WebGlTexture", "WebGlBuffer", "WebGlSync"], optional = true }
 wasm-bindgen = { version = "0.2", optional = true }

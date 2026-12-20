@@ -1,7 +1,3 @@
-// Copyright 2026 Mark Alan Boykin
-// SPDX-License-Identifier: MPL-2.0
-
-//! Scalar reference for the same packed pass program as the GPU.
 use super::{FilteredSource, Op, SurfaceError, SurfacePixmap};
 use super::super::{CpuSurface, premultiplied_pixmap};
 use std::{array::from_fn, sync::Arc};

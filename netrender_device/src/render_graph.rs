@@ -1,17 +1,3 @@
-// Copyright 2026 Mark Alan Boykin
-// This Source Code Form is subject to the terms of the Mozilla Public
-// License, v. 2.0. If a copy of the MPL was not distributed with this
-// file, You can obtain one at https://mozilla.org/MPL/2.0/.
-// SPDX-License-Identifier: MPL-2.0
-
-//! Phase 6 image execution plan.
-//!
-//! Builders register graph-local logical images and closed image tasks. The
-//! graph validates accesses, culls declarations unreachable from requested
-//! outputs, and compiles a deterministic task order. Execution then binds
-//! imported physical textures, allocates transient outputs, encodes each
-//! closed render pass into one encoder batch, and returns requested textures.
-
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::error::Error;
 use std::fmt;
@@ -23,11 +9,6 @@ use std::time::Instant;
 #[cfg(target_arch = "wasm32")]
 use web_time::Instant;
 
-/// Commands recorded inside one executor-owned render pass.
-///
-/// The executor, rather than the caller, opens and closes the pass against the
-/// task's declared output. This is the cross-crate seam that keeps raw command
-/// encoders out of the render-task API.
 pub trait ImageRenderCommands: Send {
     fn encode<'pass>(&'pass self, pass: &mut wgpu::RenderPass<'pass>);
 }
@@ -43,7 +24,6 @@ where
     }
 }
 
-/// Package render-pass commands without exposing the executor's encoder.
 pub fn image_render_commands<F>(commands: F) -> Box<dyn ImageRenderCommands>
 where
     F: for<'pass> Fn(&mut wgpu::RenderPass<'pass>) + Send + 'static,
@@ -51,20 +31,12 @@ where
     Box::new(ImageRenderCommandClosure(commands))
 }
 
-/// Prepare one task after its declared input views have been resolved.
-/// Resource creation belongs here; pass commands belong in the returned
-/// [`ImageRenderCommands`].
 pub type PrepareCallback =
     Box<dyn FnOnce(&wgpu::Device, &[wgpu::TextureView]) -> Box<dyn ImageRenderCommands> + Send>;
 
-/// Process-local identity for one logical graph instance.
-///
-/// This is deliberately separate from retained-scene generations. It is used
-/// only to refuse a node copied from another graph during admission.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct GraphId(u64);
 
-/// Graph-local logical image resource. This is never a physical wgpu texture.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct ImageNode {
     graph: GraphId,
@@ -72,14 +44,12 @@ pub struct ImageNode {
 }
 
 impl ImageNode {
-    /// Stable logical numbering used by the optional plan dump.
     #[allow(dead_code)]
     fn logical_index(self) -> u32 {
         self.index
     }
 }
 
-/// Descriptor for an image allocated by the graph executor.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct TransientImageDesc {
     pub size: wgpu::Extent3d,
@@ -88,8 +58,6 @@ pub struct TransientImageDesc {
     pub label: Option<String>,
 }
 
-/// The first image-only access vocabulary. wgpu remains responsible for the
-/// physical transitions implied by these declarations.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum ImageAccess {
     SampledRead,
@@ -99,12 +67,10 @@ pub enum ImageAccess {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum ImageLoad {
     Clear,
-    /// Reserved for a future load-preserving attachment task.
     #[allow(dead_code)]
     Load,
 }
 
-/// A named image access on a planned task.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct ImageUse {
     pub image: ImageNode,
@@ -137,7 +103,6 @@ enum ImageDecl {
     Transient(TransientImageDesc),
 }
 
-/// A logical resource lifetime in the compiled task order.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ResourceLifetime {
     pub image: ImageNode,
@@ -145,7 +110,6 @@ pub struct ResourceLifetime {
     pub last_use: usize,
 }
 
-/// Per-descriptor logical allocation and liveness accounting.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct DescriptorReport {
     pub size: wgpu::Extent3d,
@@ -157,8 +121,6 @@ pub struct DescriptorReport {
     pub peak_live_bytes: Option<u64>,
 }
 
-/// CPU-side execution receipt. Durations describe host work only; they are not
-/// GPU timestamps or physical allocator measurements.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ExecutionReport {
     pub compile_duration: Duration,
@@ -424,7 +386,6 @@ fn build_report(
         };
     }
 
-    // Recompute per-descriptor peak counts in one deterministic pass.
     for entry in &mut descriptors {
         entry.peak_live_count = 0;
         entry.peak_live_bytes = entry.estimated_bytes.map(|bytes| bytes);
@@ -485,7 +446,6 @@ struct PlannedTask {
 }
 
 struct CompiledTask {
-    /// Retained for deterministic plan diagnostics.
     #[allow(dead_code)]
     label: String,
     inputs: Vec<ImageUse>,
@@ -493,8 +453,6 @@ struct CompiledTask {
     prepare: PrepareCallback,
 }
 
-/// A validated, cullable image execution plan. It owns opaque encode
-/// callbacks but performs no device allocation until [`Self::execute`].
 pub struct ExecutionPlan {
     graph: GraphId,
     images: Vec<(ImageNode, ImageDecl)>,
@@ -506,7 +464,6 @@ pub struct ExecutionPlan {
 }
 
 impl ExecutionPlan {
-    /// Stable, handle-free diagnostic representation of this plan.
     #[allow(dead_code)]
     pub fn dump(&self) -> String {
         let mut out = String::from("ExecutionPlan\n");
@@ -595,21 +552,17 @@ impl ExecutionPlan {
         out
     }
 
-    /// Attach a producer-owned diagnostic header to this plan.
-    /// The text is diagnostic only; it does not alter graph scheduling.
     #[allow(dead_code)]
     pub fn with_diagnostic_header(mut self, header: impl Into<String>) -> Self {
         self.diagnostic_header = Some(header.into());
         self
     }
 
-    /// Resource lifetimes retained for allocator/report consumers.
     #[allow(dead_code)]
     pub fn lifetimes(&self) -> &[ResourceLifetime] {
         &self.lifetimes
     }
 
-    /// Return deterministic logical allocation metrics without touching a GPU.
     #[allow(dead_code)]
     pub fn logical_report(&self) -> ExecutionReport {
         build_report(
@@ -621,10 +574,6 @@ impl ExecutionPlan {
         )
     }
 
-    /// Encode one image-only batch into a caller-owned encoder. Imported
-    /// bindings own the texture values passed here; transient outputs are
-    /// owned by the returned map. This is the seam for a rasterizer prelude
-    /// that must share the graph executor's submission.
     pub fn encode_into(
         self,
         device: &wgpu::Device,
@@ -792,8 +741,6 @@ impl ExecutionPlan {
                 outputs.insert(image, output_texture);
             }
 
-            // Keep selected outputs and resources needed by later tasks. This
-            // models the compiled lifetime rather than retaining every output.
             let expired = outputs
                 .keys()
                 .copied()
@@ -826,8 +773,6 @@ impl ExecutionPlan {
         Ok((outputs, report))
     }
 
-    /// Execute one image-only encoder batch. Imported bindings own the texture
-    /// values passed here; transient outputs are owned by the returned map.
     pub fn execute(
         self,
         device: &wgpu::Device,
@@ -845,7 +790,6 @@ impl ExecutionPlan {
     }
 }
 
-/// Directed acyclic graph of image tasks.
 pub struct RenderGraph {
     graph: GraphId,
     images: Vec<ImageDecl>,
@@ -862,8 +806,6 @@ impl RenderGraph {
         }
     }
 
-    /// Register a caller-owned image. The physical texture is supplied to
-    /// [`ExecutionPlan::execute`] under the returned logical node.
     pub fn import_image(
         &mut self,
         label: impl Into<String>,
@@ -882,7 +824,6 @@ impl RenderGraph {
         node
     }
 
-    /// Register an executor-owned transient image.
     pub fn transient_image(&mut self, desc: TransientImageDesc) -> ImageNode {
         let node = ImageNode {
             graph: self.graph,
@@ -892,9 +833,6 @@ impl RenderGraph {
         node
     }
 
-    /// Add one image-only task to the build/compile path. The callback prepares
-    /// resources, then returns commands for the executor-owned output pass.
-    /// It cannot access the raw command encoder or choose another target.
     pub fn add_plan_task(
         &mut self,
         label: impl Into<String>,
@@ -997,8 +935,6 @@ impl RenderGraph {
         Ok(())
     }
 
-    /// Consume the logical graph and produce an inspectable, cullable plan.
-    /// Allocation and encoding happen only when the returned plan executes.
     pub fn compile(
         self,
         requested_outputs: &[ImageNode],

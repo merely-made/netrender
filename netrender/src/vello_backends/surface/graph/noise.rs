@@ -1,9 +1,3 @@
-// Copyright 2026 Mark Alan Boykin
-// SPDX-License-Identifier: MPL-2.0
-
-//! Seeded gradient lattice and stitched octaves for feTurbulence.
-//! https://www.w3.org/TR/filter-effects-1/#feTurbulenceElement
-
 use super::{Bounds, Noise};
 
 struct Lattice {

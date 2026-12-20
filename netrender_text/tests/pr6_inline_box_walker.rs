@@ -1,23 +1,3 @@
-// Copyright 2026 Mark Alan Boykin
-// This Source Code Form is subject to the terms of the Mozilla Public
-// License, v. 2.0. If a copy of the MPL was not distributed with this
-// file, You can obtain one at https://mozilla.org/MPL/2.0/.
-// SPDX-License-Identifier: MPL-2.0
-
-//! Roadmap R6 — `push_layout_with_inline_boxes` receipts.
-//!
-//! Verifies that the integrated walker:
-//!
-//! 1. Surfaces every `PositionedLayoutItem::InlineBox` to the
-//!    callback while still pushing glyph runs to the scene.
-//! 2. Applies `origin` to inline-box placements (consumer paints
-//!    boxes inline without re-deriving line geometry).
-//! 3. Preserves consumer-supplied ids end-to-end.
-//! 4. Is order-stable: callbacks fire in parley's visual order
-//!    (top-to-bottom by line, interleaved with glyph runs).
-//! 5. Behaves identically to the existing `push_layout` for scenes
-//!    that have no inline boxes.
-
 use std::sync::Arc;
 
 use netrender::{FontRegistry, Scene};
@@ -47,10 +27,7 @@ fn try_load_system_font() -> Option<Vec<u8>> {
     None
 }
 
-/// Build a layout `text` with `boxes` (each `(byte_index, id, width,
-/// height)`). Returns `None` if no system font is available.
 fn shape_with_boxes(text: &str, boxes: &[(usize, u64, f32, f32)]) -> Option<Layout<[f32; 4]>> {
-    // parley 0.13: an in-flow box sits on a U+FFFC in the text.
     let mut placed = String::with_capacity(text.len() + 3 * boxes.len());
     let mut boxes = boxes.to_vec();
     let mut cursor = 0;
@@ -119,9 +96,6 @@ fn r6_inline_box_callback_fires_with_metadata_intact() {
 
 #[test]
 fn r6_origin_applied_as_translation_delta() {
-    // Run the walker twice with different origins and assert the
-    // placement coordinates differ by exactly the origin delta.
-    // Avoids hard-coding parley's baseline-relative y math.
     let Some(layout) = shape_with_boxes("hello world", &[(5, 1, 24.0, 24.0)]) else {
         return;
     };
@@ -150,7 +124,6 @@ fn r6_origin_applied_as_translation_delta() {
         (pb.y - pa.y - 20.0).abs() < 1e-3,
         "y delta = origin y: pa={pa:?} pb={pb:?}"
     );
-    // Width/height/id are origin-independent.
     assert_eq!(pa.width, pb.width);
     assert_eq!(pa.height, pb.height);
     assert_eq!(pa.id, pb.id);
@@ -168,8 +141,6 @@ fn r6_glyph_runs_still_emitted_alongside_inline_box_callbacks() {
 
     push_layout_with_inline_boxes(&mut scene, &mut registry, &layout, [0.0, 0.0], |_| {});
 
-    // The walker should have pushed at least one glyph run for
-    // "hello" and one for "world" (the inline box splits the text).
     let glyph_runs = scene
         .ops
         .iter()
@@ -184,8 +155,6 @@ fn r6_glyph_runs_still_emitted_alongside_inline_box_callbacks() {
 
 #[test]
 fn r6_multiple_inline_boxes_arrive_in_order() {
-    // Three boxes at increasing byte indices should produce three
-    // callbacks in left-to-right order on the same line.
     let Some(layout) = shape_with_boxes(
         "abcdefghijklmnop",
         &[
@@ -211,7 +180,6 @@ fn r6_multiple_inline_boxes_arrive_in_order() {
     assert_eq!(placements.len(), 3, "three inline boxes → three callbacks");
     let ids: Vec<u64> = placements.iter().map(|p| p.id).collect();
     assert_eq!(ids, vec![100, 200, 300], "ids in left-to-right order");
-    // x positions monotonically increase on the same line.
     for w in placements.windows(2) {
         assert!(
             w[1].x >= w[0].x,
@@ -224,10 +192,6 @@ fn r6_multiple_inline_boxes_arrive_in_order() {
 
 #[test]
 fn r6_no_inline_boxes_means_no_callback_fires() {
-    // The simple `push_layout` is now a thin wrapper over the
-    // inline-box-aware walker with an empty callback. Verify that
-    // path still emits glyphs and doesn't surprise the consumer
-    // with phantom callbacks.
     let Some(layout) = shape_with_boxes("just text", &[]) else {
         return;
     };
@@ -245,10 +209,6 @@ fn r6_no_inline_boxes_means_no_callback_fires() {
 
 #[test]
 fn r6_placement_x_inside_layout_width() {
-    // Box x should fit inside the layout's measured width. (y can
-    // extend above the line if the box is taller than the line's
-    // ascent — that's parley's baseline-relative positioning, not
-    // a netrender_text concern.)
     let Some(layout) = shape_with_boxes("hello world", &[(5, 7, 20.0, 20.0)]) else {
         return;
     };

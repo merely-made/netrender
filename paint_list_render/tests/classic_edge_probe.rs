@@ -1,6 +1,3 @@
-// Copyright 2026 Mark Alan Boykin
-// SPDX-License-Identifier: MPL-2.0
-//! CPU/source controls for the diagnostic fixture protocol. Never boots GPU.
 #![cfg(feature = "resource-bundle")]
 #[path = "../examples/classic_edge_probe/fixtures.rs"]
 mod fixtures;

@@ -1,17 +1,9 @@
-// Copyright 2026 Mark Alan Boykin
-// This Source Code Form is subject to the terms of the Mozilla Public
-// License, v. 2.0. If a copy of the MPL was not distributed with this
-// file, You can obtain one at https://mozilla.org/MPL/2.0/.
-// SPDX-License-Identifier: MPL-2.0
-
 use super::*;
 use vello_sparse_common::{kurbo::Shape, peniko::Compose};
 
 const RED: [u8; 4] = [255, 0, 0, 255];
 const BLUE: [u8; 4] = [0, 0, 255, 255];
 const NONE: [u8; 4] = [0; 4];
-// 24 wide, 12 tall: three tile rows, so unbounded modes are seen in rows
-// the source never touches.
 const W: u32 = 24;
 const H: u32 = 12;
 
@@ -55,7 +47,6 @@ fn mode(compose: Compose) -> BlendMode {
     BlendMode::new(Mix::Normal, compose)
 }
 
-/// A non-finite curve: the flattener refuses it at any size.
 fn unflattenable() -> BezPath {
     let mut path = BezPath::new();
     path.move_to((0.0, 0.0));
@@ -67,8 +58,6 @@ fn unflattenable() -> BezPath {
 const DST_RECT: Rect = Rect::new(0.0, 0.0, 12.0, H as f64);
 const SRC_RECT: Rect = Rect::new(8.0, 0.0, 20.0, 4.0);
 
-/// `dst` fills columns 0..12 of every row; `blend` then draws `src` on
-/// columns 8..20 of rows 0..4.
 fn composite(blend: BlendMode, dst: Color, src: Color, clip: Option<Rect>) -> CpuSurface {
     let mut surface = CpuSurface::new(W, H).unwrap();
     assert!(
@@ -89,7 +78,6 @@ fn composite(blend: BlendMode, dst: Color, src: Color, clip: Option<Rect>) -> Cp
     surface
 }
 
-/// Porter-Duff factors (Fa for source, Fb for destination).
 fn factors(compose: Compose, a_src: f32, a_dst: f32) -> (f32, f32) {
     match compose {
         Compose::Clear => (0.0, 0.0),
@@ -142,7 +130,6 @@ fn every_porter_duff_mode_composites_against_the_retained_pixels() {
         Compose::Plus,
     ];
     for (dst_colour, src_colour) in colours {
-        // Measure the premultiplied inputs as the renderer stores them.
         let dst = pixel(
             &composite(mode(Compose::SrcOver), dst_colour, Color::TRANSPARENT, None),
             2,
@@ -155,7 +142,6 @@ fn every_porter_duff_mode_composites_against_the_retained_pixels() {
         let src = pixel(&alone, 16, 1);
         for compose in composes {
             let surface = composite(mode(compose), dst_colour, src_colour, None);
-            // (x, y, source present, destination present)
             for (x, y, s, d) in [
                 (2, 1, false, true),
                 (10, 1, true, true),
@@ -281,7 +267,6 @@ fn the_backdrop_copy_is_bit_exact() {
         ]);
         assert!(surface.apply(&empty).unwrap().backdrop);
         assert_eq!(surface.pixmap().data_as_u8_slice(), &pixels[..]);
-        // The source-over path leaves untouched pixels exact too.
         let nothing = batch(vec![rect_draw(
             Rect::new(0.0, 0.0, 4.0, 4.0),
             Color::TRANSPARENT,
@@ -313,11 +298,9 @@ fn unflattenable_items_are_refused_alone() {
     let items = vec![
         rect_draw(Rect::new(0.0, 0.0, 4.0, 4.0), Color::from_rgb8(255, 0, 0)),
         draw(bad(), green.clone()),
-        // A refused clip takes its layer's contents with it.
         SurfaceItem::PushLayer(bad_clip),
         rect_draw(Rect::new(4.0, 0.0, 8.0, 4.0), Color::from_rgb8(0, 255, 0)),
         SurfaceItem::PopLayer,
-        // Inside a filter layer, only the bad draw goes.
         SurfaceItem::PushLayer(blur),
         draw(bad(), green),
         SurfaceItem::PopLayer,
@@ -404,8 +387,6 @@ fn regions_and_layers_are_checked() {
     assert_eq!(pixel(&surface, 1, 1), NONE);
 }
 
-/// Red everywhere, green on columns 16..24, then `blend` draws blue on
-/// columns 8..20 of rows 0..2 inside clips rows 0..6 and columns 0..16.
 fn two_clips(blend: BlendMode) -> CpuSurface {
     let mut surface = CpuSurface::new(W, H).unwrap();
     let full = Rect::new(0.0, 0.0, f64::from(W), f64::from(H));
@@ -418,7 +399,6 @@ fn two_clips(blend: BlendMode) -> CpuSurface {
         clip_of(Rect::new(0.0, 0.0, 16.0, f64::from(H))),
     ];
     let items = vec![
-        // Drawn in the same batch, before the layer: the split keeps it.
         rect_draw(
             Rect::new(16.0, 0.0, f64::from(W), f64::from(H)),
             Color::from_rgb8(0, 255, 0),
@@ -436,12 +416,10 @@ const GREEN: [u8; 4] = [0, 255, 0, 255];
 #[test]
 fn a_mode_reaches_exactly_the_intersection_of_its_clips() {
     let copy = two_clips(mode(Compose::Copy));
-    // Inside both clips: the source, or cleared where it has none.
     assert_eq!(
         [pixel(&copy, 10, 1), pixel(&copy, 2, 1), pixel(&copy, 10, 4)],
         [BLUE, NONE, NONE]
     );
-    // Outside either clip, including what the batch drew first: kept.
     assert_eq!(
         [pixel(&copy, 18, 1), pixel(&copy, 2, 8), pixel(&copy, 18, 8)],
         [GREEN, RED, GREEN]

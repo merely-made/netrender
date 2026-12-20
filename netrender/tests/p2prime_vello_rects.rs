@@ -1,24 +1,3 @@
-// Copyright 2026 Mark Alan Boykin
-// This Source Code Form is subject to the terms of the Mozilla Public
-// License, v. 2.0. If a copy of the MPL was not distributed with this
-// file, You can obtain one at https://mozilla.org/MPL/2.0/.
-// SPDX-License-Identifier: MPL-2.0
-
-//! Phase 2' — netrender Scene → vello::Scene rect ingestion receipt.
-//!
-//! Smallest possible end-to-end test that proves
-//! `vello_rasterizer::scene_to_vello` produces a `vello::Scene` whose
-//! `render_to_texture` output matches what we'd expect from the input
-//! `netrender::Scene`.
-//!
-//! Three probes, each covering one Phase 2' axis:
-//!
-//! - `p2prime_01_two_rects_painter_order` — overlapping rects in
-//!   painter order; later rect must paint on top.
-//! - `p2prime_02_transformed_rect` — `Transform::translate_2d`
-//!   correctly offsets a rect's local-space coords.
-//! - `p2prime_03_clipped_rect` — `clip_rect` axis-aligned clip
-//!   correctly masks the painted region.
 #![cfg(feature = "classic-vello")]
 
 use netrender::{Scene, Transform, boot, vello_rasterizer::scene_to_vello};
@@ -116,41 +95,32 @@ fn render_scene(scene: &Scene) -> Vec<u8> {
     wgpu_device.read_rgba8_texture(&target, DIM, DIM)
 }
 
-/// Two opaque rects: red 32×32 at (0, 0)–(32, 32), green 32×32 at
-/// (16, 16)–(48, 48). The overlap region must be green (later in
-/// painter order = on top).
 #[test]
 fn p2prime_01_two_rects_painter_order() {
     let mut scene = Scene::new(DIM, DIM);
-    // Premultiplied opaque red and green.
     scene.push_rect(0.0, 0.0, 32.0, 32.0, [1.0, 0.0, 0.0, 1.0]);
     scene.push_rect(16.0, 16.0, 48.0, 48.0, [0.0, 1.0, 0.0, 1.0]);
 
     let bytes = render_scene(&scene);
 
-    // Red-only region (top-left interior of the first rect, outside
-    // the green rect's footprint).
     assert_within_tol(
         read_pixel(&bytes, 8, 8),
         [255, 0, 0, 255],
         2,
         "red-only at (8, 8)",
     );
-    // Overlap region — green wins (painter order, later = on top).
     assert_within_tol(
         read_pixel(&bytes, 24, 24),
         [0, 255, 0, 255],
         2,
         "overlap at (24, 24) = green",
     );
-    // Green-only region (lower-right interior of green rect, outside red).
     assert_within_tol(
         read_pixel(&bytes, 40, 40),
         [0, 255, 0, 255],
         2,
         "green-only at (40, 40)",
     );
-    // Outside both rects: clear (transparent).
     assert_within_tol(
         read_pixel(&bytes, 56, 56),
         [0, 0, 0, 0],
@@ -159,9 +129,6 @@ fn p2prime_01_two_rects_painter_order() {
     );
 }
 
-/// Single rect at local-space (0, 0)–(16, 16) with a translate
-/// transform of (24, 24). Output must show the rect at device-space
-/// (24, 24)–(40, 40).
 #[test]
 fn p2prime_02_transformed_rect() {
     let mut scene = Scene::new(DIM, DIM);
@@ -170,21 +137,18 @@ fn p2prime_02_transformed_rect() {
 
     let bytes = render_scene(&scene);
 
-    // Inside the device-space rect (24, 24)–(40, 40).
     assert_within_tol(
         read_pixel(&bytes, 32, 32),
         [0, 0, 255, 255],
         2,
         "inside translated rect at (32, 32)",
     );
-    // Outside (the rect did NOT land at the local-space coords).
     assert_within_tol(
         read_pixel(&bytes, 8, 8),
         [0, 0, 0, 0],
         1,
         "clear at (8, 8) — would be hit if transform were ignored",
     );
-    // Just outside the bottom-right corner of the translated rect.
     assert_within_tol(
         read_pixel(&bytes, 48, 48),
         [0, 0, 0, 0],
@@ -193,8 +157,6 @@ fn p2prime_02_transformed_rect() {
     );
 }
 
-/// Single full-canvas rect with a clip_rect restricting paint to
-/// (16, 16)–(48, 48). Paint inside clip = colored; paint outside = clear.
 #[test]
 fn p2prime_03_clipped_rect() {
     let mut scene = Scene::new(DIM, DIM);
@@ -210,14 +172,12 @@ fn p2prime_03_clipped_rect() {
 
     let bytes = render_scene(&scene);
 
-    // Inside the clip — yellow.
     assert_within_tol(
         read_pixel(&bytes, 32, 32),
         [255, 255, 0, 255],
         2,
         "inside clip at (32, 32)",
     );
-    // Outside the clip — clear (clip masks the paint).
     assert_within_tol(
         read_pixel(&bytes, 8, 8),
         [0, 0, 0, 0],

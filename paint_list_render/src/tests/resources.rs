@@ -1,13 +1,5 @@
-// Copyright 2026 Mark Alan Boykin
-// This Source Code Form is subject to the terms of the Mozilla Public
-// License, v. 2.0. If a copy of the MPL was not distributed with this
-// file, You can obtain one at https://mozilla.org/MPL/2.0/.
-// SPDX-License-Identifier: MPL-2.0
-
 use super::*;
 
-/// Composing layers with no side-tables (the orrery underlay + a doc, today)
-/// concatenates command streams back-to-front into one scene.
 #[test]
 fn commands_only_layers_concatenate_into_one_scene() {
     let underlay = vec![PaintCmd::DrawRect(RectItem {
@@ -43,11 +35,6 @@ fn commands_only_layers_concatenate_into_one_scene() {
     assert_eq!(rects, 2, "both layers' rects composite into one scene");
 }
 
-/// Two layers that BOTH mint a font under the default namespace+index (the
-/// collision producers fall into) must come out with distinct keys, and each
-/// layer's `DrawText` rewritten to its own remapped key — otherwise the
-/// translator's `FontInstanceKey -> FontId` map clobbers one font with the
-/// other. (Pins the font/image key-namespacing the seam exists for.)
 #[test]
 fn merge_namespaces_colliding_font_keys() {
     use paint_list_api::{FontInstanceKey, FontResource, IdNamespace, TextOptions, TextRunItem};
@@ -270,7 +257,7 @@ fn translation_preserves_image_blob_until_pixels_change() {
     };
     let first = translate(&images);
     let id = first.image_sources.values().next().unwrap().data.id();
-    drop(first); // Keep only the producer's bytes between translations.
+    drop(first);
     let steady = translate(&images);
     let same = steady.image_sources.values().next().unwrap();
     assert_eq!(same.data.id(), id);

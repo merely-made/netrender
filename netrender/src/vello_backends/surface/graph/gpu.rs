@@ -1,8 +1,3 @@
-// Copyright 2026 Mark Alan Boykin
-// SPDX-License-Identifier: MPL-2.0
-
-//! Isolated draws and bitmap imports use the same renderer. Pixel passes bind
-//! their parents directly, with a single submission per graph and no mapping.
 use super::{FilteredSource, Op, SurfaceError};
 use super::super::{GpuSurface, GpuSurfaceRenderer};
 use wgpu::util::DeviceExt;

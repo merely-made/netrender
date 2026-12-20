@@ -1,8 +1,3 @@
-// Copyright 2026 Mark Alan Boykin
-// SPDX-License-Identifier: MPL-2.0
-
-//! Homogeneous z=0 geometry shared by paint, picking and authoring.
-/// Completed column-major 4x4 matrix acting on local points (x,y,0,1).
 #[derive(Clone, Copy, Debug)]
 pub struct PlaneTransform {
     pub m: [f32; 16],
@@ -22,18 +17,14 @@ impl PlaneTransform {
         })
     }
 
-    /// Project a point on the local z=0 plane. Points on or behind the eye
-    /// and projections outside finite f32 coordinates have no position.
     pub fn project_point(&self, p: [f32; 2]) -> Option<[f32; 2]> {
         divide(self.homogeneous(p))
     }
 
-    /// Return a point on the local plane, not a 4D inverse at world z=0.
     pub fn unproject_point(&self, p: [f32; 2]) -> Option<[f32; 2]> {
         self.plane_inverse()?.project_point(p)
     }
 
-    /// Inverse homography on the plane.
     pub fn plane_inverse(&self) -> Option<Self> {
         let [a, b, c, d, e, f, g, h, i] = [0, 4, 12, 1, 5, 13, 3, 7, 15].map(|n| self.m[n] as f64);
         let adj = [
@@ -62,9 +53,6 @@ impl PlaneTransform {
         Some(inverse)
     }
 
-    /// Finite visible portion of a local box within the viewport. Both boxes
-    /// use [left, top, right, bottom]. Clip BEFORE dividing: throwing away
-    /// corners at negative w would cut off the visible part at the horizon.
     pub fn projected_bounds(&self, local: [f32; 4], viewport: [f32; 4]) -> Option<[f32; 4]> {
         let [x, y, r, b] = local;
         if x >= r
@@ -87,7 +75,6 @@ impl PlaneTransform {
         (bounds[0] < bounds[2] && bounds[1] < bounds[3]).then_some(bounds)
     }
 
-    /// Clip a closed contour to a finite, ordered viewport before division.
     pub fn project_polygon(&self, points: &[[f32; 2]], viewport: [f32; 4]) -> Vec<[f32; 2]> {
         if !viewport.iter().all(|x| x.is_finite())
             || viewport[0] >= viewport[2]
@@ -97,7 +84,6 @@ impl PlaneTransform {
         }
         let mut polygon: Vec<_> = points.iter().map(|&p| self.homogeneous(p)).collect();
         let [x, y, r, b] = viewport.map(f64::from);
-        // For a positive-size viewport these four planes also imply w >= 0.
         for (axis, edge, sign) in [(0, x, 1.0), (1, y, 1.0), (0, r, -1.0), (1, b, -1.0)] {
             let Some(mut prev) = polygon.last().copied() else {
                 break;
@@ -130,7 +116,6 @@ impl PlaneTransform {
             .collect()
     }
 
-    /// Whether division can change the local z=0 result.
     pub fn needs_projection(&self) -> bool {
         self.m[3] != 0.0 || self.m[7] != 0.0 || self.m[15] != 1.0
     }

@@ -1,5 +1,3 @@
-// Copyright 2026 Mark Alan Boykin
-// SPDX-License-Identifier: MPL-2.0
 use crate::Transform;
 
 #[cfg(any(feature = "wgpu", feature = "vello-cpu"))]
@@ -13,15 +11,12 @@ impl Transform {
     pub(crate) fn plane(&self) -> PlaneTransform {
         PlaneTransform { m: self.m }
     }
-    /// Apply the complete transform to local z=0, rejecting w <= 0.
     pub fn project_point(&self, p: [f32; 2]) -> Option<[f32; 2]> {
         self.plane().project_point(p)
     }
-    /// Map a screen point back onto the local plane, if visible.
     pub fn unproject_point(&self, p: [f32; 2]) -> Option<[f32; 2]> {
         self.plane().unproject_point(p)
     }
-    /// Clip to the visible viewport before the perspective divide.
     pub fn projected_bounds(&self, local: [f32; 4], viewport: [f32; 4]) -> Option<[f32; 4]> {
         self.plane().projected_bounds(local, viewport)
     }

@@ -1,13 +1,3 @@
-// Copyright 2026 Mark Alan Boykin
-// This Source Code Form is subject to the terms of the Mozilla Public
-// License, v. 2.0. If a copy of the MPL was not distributed with this
-// file, You can obtain one at https://mozilla.org/MPL/2.0/.
-// SPDX-License-Identifier: MPL-2.0
-
-//! Replay an intact retained scene and its captured native producer image.
-//! Usage: retained_scene_replay SCENE_JSON SOURCE_PNG IMAGE_KEY GENERATION
-//! straight|premultiplied OUTDIR. The image is uploaded, staged and sampled
-//! through the same device as Classic rendering; unresolved resources refuse.
 use std::{
     error::Error,
     fs,

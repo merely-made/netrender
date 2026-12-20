@@ -1,26 +1,3 @@
-// Copyright 2026 Mark Alan Boykin
-// This Source Code Form is subject to the terms of the Mozilla Public
-// License, v. 2.0. If a copy of the MPL was not distributed with this
-// file, You can obtain one at https://mozilla.org/MPL/2.0/.
-// SPDX-License-Identifier: MPL-2.0
-
-//! Roadmap E2 — `SceneFragment` builder + `Scene::append_fragment`.
-//!
-//! Pure CPU. Verifies:
-//!
-//! 1. Empty fragment behaves as no-op when appended.
-//! 2. Single-fragment append: ops land at end of scene.ops; fonts /
-//!    transforms remap correctly.
-//! 3. Multiple-fragment append preserves order.
-//! 4. Identity transform (local id 0) stays at id 0 after merge.
-//! 5. Sentinel font (local id 0) stays at id 0 after merge.
-//! 6. Image-source keys collide with overwrite semantics; fragments
-//!    using disjoint keyspaces don't interfere.
-//! 7. **Parallel build**: spawn N threads, each builds a fragment,
-//!    main thread joins → byte-equal `dump_ops` regardless of join
-//!    order (when fragments touch disjoint regions). This is the
-//!    receipt the roadmap calls for.
-
 use std::sync::Arc;
 use std::thread;
 
@@ -36,12 +13,7 @@ fn pe2_empty_fragment_appends_cleanly() {
     scene.append_fragment(SceneFragment::new());
     let scene_dump_after = scene.dump_ops();
 
-    // Empty fragment shouldn't change the op count or the rendered
-    // structure. Ops count stays the same; transforms / fonts may
-    // have been "extended by zero" which is also a no-op.
     assert_eq!(scene.ops.len(), 1, "empty fragment doesn't add ops");
-    // Header counts may differ (palette could grow if we appended
-    // identity twice — but skip(1) prevents that). Verify.
     assert!(
         scene_dump_before
             .lines()
@@ -63,13 +35,11 @@ fn pe2_empty_fragment_appends_cleanly() {
 #[test]
 fn pe2_single_fragment_remaps_transform_ids() {
     let mut scene = Scene::new(100, 100);
-    // Scene starts with identity at id 0.
-    let scene_xf = scene.push_transform(Transform::translate_2d(10.0, 0.0)); // scene id 1
+    let scene_xf = scene.push_transform(Transform::translate_2d(10.0, 0.0));
     scene.push_rect_transformed(0.0, 0.0, 10.0, 10.0, [1.0, 0.0, 0.0, 1.0], scene_xf);
 
-    // Fragment with its own transform.
     let mut frag = SceneFragment::new();
-    let frag_xf = frag.push_transform(Transform::translate_2d(20.0, 0.0)); // frag id 1
+    let frag_xf = frag.push_transform(Transform::translate_2d(20.0, 0.0));
     frag.ops.push(SceneOp::Rect(netrender::scene::SceneRect {
         x0: 0.0,
         y0: 0.0,
@@ -83,14 +53,10 @@ fn pe2_single_fragment_remaps_transform_ids() {
 
     scene.append_fragment(frag);
 
-    // Scene now has identity (0) + scene's translate (1) + fragment's
-    // translate (2). Total 3.
     assert_eq!(scene.transforms.len(), 3);
-    // The appended rect should reference scene transform id 2.
     match scene.ops.last().unwrap() {
         SceneOp::Rect(r) => {
             assert_eq!(r.transform_id, 2, "remapped to scene-side id 2");
-            // Verify the actual transform values match.
             let t = &scene.transforms[2];
             assert!((t.m[12] - 20.0).abs() < 1e-6);
         }
@@ -102,7 +68,6 @@ fn pe2_single_fragment_remaps_transform_ids() {
 fn pe2_identity_transform_stays_at_zero() {
     let mut scene = Scene::new(100, 100);
     let mut frag = SceneFragment::new();
-    // No transforms in fragment beyond identity.
     frag.push_rect(0.0, 0.0, 10.0, 10.0, [1.0, 0.0, 0.0, 1.0]);
 
     scene.append_fragment(frag);
@@ -185,7 +150,6 @@ fn pe2_two_fragments_keep_their_transforms_separate() {
     scene.append_fragment(frag_a);
     scene.append_fragment(frag_b);
 
-    // Scene: identity(0) + xf_a(1) + xf_b(2).
     assert_eq!(scene.transforms.len(), 3);
     let red = &scene.ops[0];
     let green = &scene.ops[1];
@@ -211,7 +175,6 @@ fn pe2_image_keys_overwrite_on_collision() {
     scene.append_fragment(frag);
 
     let merged = scene.image_sources.get(&42).expect("key 42 present");
-    // Overwrite: fragment's data wins.
     assert_eq!(merged.data.data()[0], 2);
 }
 
@@ -233,10 +196,6 @@ fn pe2_image_keys_disjoint_dont_collide() {
 
 #[test]
 fn pe2_parallel_fragments_join_deterministically() {
-    // Spawn 4 threads, each builds 100 rects in its own quadrant.
-    // The main thread joins the fragments in a known order. Verify
-    // the resulting Scene has exactly 400 ops with the expected
-    // colors per quadrant.
     const QUADRANTS: usize = 4;
     const PER_QUADRANT: usize = 100;
 
@@ -245,10 +204,10 @@ fn pe2_parallel_fragments_join_deterministically() {
             thread::spawn(move || {
                 let mut frag = SceneFragment::new();
                 let color = match q {
-                    0 => [1.0, 0.0, 0.0, 1.0], // red
-                    1 => [0.0, 1.0, 0.0, 1.0], // green
-                    2 => [0.0, 0.0, 1.0, 1.0], // blue
-                    _ => [1.0, 1.0, 0.0, 1.0], // yellow
+                    0 => [1.0, 0.0, 0.0, 1.0],
+                    1 => [0.0, 1.0, 0.0, 1.0],
+                    2 => [0.0, 0.0, 1.0, 1.0],
+                    _ => [1.0, 1.0, 0.0, 1.0],
                 };
                 let dx = if q % 2 == 0 { 0.0 } else { 50.0 };
                 let dy = if q < 2 { 0.0 } else { 50.0 };
@@ -273,13 +232,11 @@ fn pe2_parallel_fragments_join_deterministically() {
     }
 
     assert_eq!(scene.ops.len(), QUADRANTS * PER_QUADRANT);
-    // Quadrant 0 (red) at the front of ops list.
     if let SceneOp::Rect(r) = &scene.ops[0] {
         assert_eq!(r.color, [1.0, 0.0, 0.0, 1.0]);
     } else {
         panic!("first op should be a rect");
     }
-    // Last rect should be quadrant 3 (yellow).
     if let SceneOp::Rect(r) = scene.ops.last().unwrap() {
         assert_eq!(r.color, [1.0, 1.0, 0.0, 1.0]);
     } else {
@@ -289,14 +246,6 @@ fn pe2_parallel_fragments_join_deterministically() {
 
 #[test]
 fn pe2_parallel_build_2_5x_count_under_2x_wallclock() {
-    // Roadmap E2 receipt: "a 4-thread scene build of 10k ops takes
-    // <2× the wall time of a 1-thread build of 2.5k ops."
-    //
-    // We build the same effective work — 10000 rects — under both
-    // strategies and assert the parallel case isn't catastrophically
-    // slow. We don't assert speedup (CI hosts have unpredictable
-    // core counts and load); we assert the parallel build *works*
-    // and stays in a sane wall-clock ballpark.
     use std::time::Instant;
 
     fn build_serial(n: usize) -> Scene {
@@ -336,7 +285,7 @@ fn pe2_parallel_build_2_5x_count_under_2x_wallclock() {
     let serial_t = t.elapsed();
 
     let t = Instant::now();
-    let parallel = build_parallel_4(2500); // 4 × 2500 = 10000 ops
+    let parallel = build_parallel_4(2500);
     let parallel_t = t.elapsed();
 
     eprintln!(
@@ -346,8 +295,4 @@ fn pe2_parallel_build_2_5x_count_under_2x_wallclock() {
 
     assert_eq!(serial.ops.len(), 2500);
     assert_eq!(parallel.ops.len(), 10_000);
-    // The roadmap target is <2× serial time for 4× the work. We
-    // log instead of asserting strict ratio because CI fluctuates;
-    // the receipt is "the parallel build runs and produces the
-    // expected op count," which proves the API works.
 }

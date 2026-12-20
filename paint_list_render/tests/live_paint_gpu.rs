@@ -1,9 +1,3 @@
-// Copyright 2026 Mark Alan Boykin
-// This Source Code Form is subject to the terms of the Mozilla Public
-// License, v. 2.0. If a copy of the MPL was not distributed with this
-// file, You can obtain one at https://mozilla.org/MPL/2.0/.
-// SPDX-License-Identifier: MPL-2.0
-
 use netrender::{ColorLoad, NetrenderOptions, Renderer, Scene, boot, create_netrender_instance};
 use paint_list_api::{
     AlphaType, BorderRadius, BoxShadowClipMode, ColorF, CommonPlacement, DeviceIntSize, EngineId,

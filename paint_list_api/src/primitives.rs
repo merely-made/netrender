@@ -1,34 +1,6 @@
-// Copyright 2026 Mark Alan Boykin
-// This Source Code Form is subject to the terms of the Mozilla Public
-// License, v. 2.0. If a copy of the MPL was not distributed with this
-// file, You can obtain one at https://mozilla.org/MPL/2.0/.
-// SPDX-License-Identifier: MPL-2.0
-
-//! Engine-facing primitive vocabulary for the PaintList layer.
-//!
-//! This is the subset of genet's `servo-paint-types` that the PaintList
-//! command stream actually references, lifted into the neutral
-//! netrender-workspace crate so `paint_list_api` carries no genet
-//! dependency. These are deliberately **display-list / CSS-shaped**
-//! types (border styles, line styles, blend modes, euclid-based
-//! geometry) — distinct from `netrender`'s renderer primitives (bare
-//! `f32` / `[f32; N]`, no euclid). The `paint_list_render` translator
-//! bridges the two; that bridge is the reason this vocabulary stays
-//! separate rather than repointing onto netrender's types.
-//!
-//! `MallocSizeOf` derives are intentionally dropped (servo's
-//! `malloc_size_of` trait crate is not a netrender-workspace dep); the
-//! types are `Clone + serde` and nothing more.
-
 use serde::{Deserialize, Serialize};
 
-// =============================================================================
-// Geometry — euclid aliases with unit markers
-// =============================================================================
-
-/// Layout-space pixel unit marker for euclid geometry.
 pub enum LayoutPixel {}
-/// Device-space pixel unit marker for euclid geometry.
 pub enum DevicePixel {}
 
 pub type LayoutPoint = euclid::Point2D<f32, LayoutPixel>;
@@ -41,10 +13,6 @@ pub type LayoutVector2D = euclid::Vector2D<f32, LayoutPixel>;
 pub type DeviceIntSize = euclid::Size2D<i32, DevicePixel>;
 pub type DeviceIntSideOffsets = euclid::SideOffsets2D<i32, DevicePixel>;
 
-/// Corner accessors for `euclid::Box2D`. Box2D stores `min` (top-left)
-/// and `max` (bottom-right) directly; the cross corners are constructed
-/// from those. Mirrors the ergonomics the translator expects from
-/// `LayoutRect` without pulling webrender_api back in.
 pub trait BoxCorners<T, U> {
     fn top_left(&self) -> euclid::Point2D<T, U>;
     fn top_right(&self) -> euclid::Point2D<T, U>;
@@ -70,12 +38,6 @@ where
     }
 }
 
-// =============================================================================
-// Color
-// =============================================================================
-
-/// Unpremultiplied RGBA color, components in `0.0..=1.0`. Premultiplies
-/// to netrender's `[f32; 4]` at lowering.
 #[derive(Clone, Copy, Debug, Default, Deserialize, PartialEq, Serialize)]
 pub struct ColorF {
     pub r: f32,
@@ -93,10 +55,6 @@ impl ColorF {
         Self { r, g, b, a }
     }
 }
-
-// =============================================================================
-// Border / line / shadow vocabulary
-// =============================================================================
 
 #[derive(Clone, Copy, Debug, Default, Deserialize, Eq, Hash, PartialEq, Serialize)]
 pub enum BorderStyle {
@@ -187,10 +145,6 @@ impl Default for NormalBorder {
     }
 }
 
-// =============================================================================
-// Gradients
-// =============================================================================
-
 #[derive(Clone, Copy, Debug, Deserialize, Eq, Hash, PartialEq, Serialize)]
 pub enum ExtendMode {
     Clamp,
@@ -211,10 +165,6 @@ pub struct GradientStop {
     pub color: ColorF,
 }
 
-// =============================================================================
-// Images
-// =============================================================================
-
 #[derive(Clone, Copy, Debug, Deserialize, Eq, Hash, PartialEq, Serialize)]
 pub enum ImageRendering {
     Auto,
@@ -222,13 +172,6 @@ pub enum ImageRendering {
     Pixelated,
 }
 
-// =============================================================================
-// Blend / transform
-// =============================================================================
-
-/// Full CSS blend-mode set. netrender's `SceneBlendMode` exposes only the
-/// first six; the translator maps the rest to `Normal` (a pre-existing
-/// truncation, not introduced by the extraction).
 #[derive(Clone, Copy, Debug, Deserialize, Eq, Hash, PartialEq, Serialize)]
 pub enum MixBlendMode {
     Normal,
@@ -256,14 +199,6 @@ pub enum TransformStyle {
     Preserve3D,
 }
 
-// =============================================================================
-// Resource identity
-// =============================================================================
-
-/// Resource-namespace coordination (carried inside [`ImageKey`] /
-/// [`FontInstanceKey`]). Kept so producers can mint keys the same way
-/// they did under servo-paint-types; the translator strips the namespace
-/// when mapping onto netrender's flat `u64`/`u32` ids.
 #[derive(
     Clone, Copy, Debug, Default, Deserialize, Eq, Hash, Ord, PartialEq, PartialOrd, Serialize,
 )]

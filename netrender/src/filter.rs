@@ -1,26 +1,9 @@
-// Copyright 2026 Mark Alan Boykin
-// This Source Code Form is subject to the terms of the Mozilla Public
-// License, v. 2.0. If a copy of the MPL was not distributed with this
-// file, You can obtain one at https://mozilla.org/MPL/2.0/.
-// SPDX-License-Identifier: MPL-2.0
-
-//! Phase 11c' — render-graph encode callbacks for the WGSL filter
-//! pipelines (`cs_clip_rectangle` mask + separable `brush_blur`)
-//! that produce intermediate textures consumed by vello scenes via
-//! `Renderer::insert_image_vello`.
-//!
-//! These are crate-internal helpers used by the renderer's image execution
-//! plans. The high-level `Renderer::build_box_shadow_mask` orchestration that
-//! consumes them lives in `renderer/mod.rs`.
-
 use std::sync::Arc;
 
 use netrender_device::{BrushBlurPipeline, ClipRectanglePipeline, ColorMatrixPipeline};
 
 use netrender_device::render_graph::{PrepareCallback, image_render_commands};
 
-/// Bilinear-clamp sampler. `brush_blur` and other filter passes use
-/// this to sample their input textures.
 pub(crate) fn make_bilinear_sampler(device: &wgpu::Device) -> Arc<wgpu::Sampler> {
     Arc::new(device.create_sampler(&wgpu::SamplerDescriptor {
         label: Some("netrender bilinear clamp"),
@@ -34,18 +17,11 @@ pub(crate) fn make_bilinear_sampler(device: &wgpu::Device) -> Arc<wgpu::Sampler>
     }))
 }
 
-/// Build a render-graph encode callback that runs `cs_clip_rectangle`
-/// to produce a rounded-rect coverage mask. `bounds` are in
-/// target-pixel space; `corner_radius` is uniform on all four
-/// corners (the underlying WGSL accepts per-corner radii but the
-/// `vec4` slot is filled with `radius` in this helper for parity
-/// with the original test usage).
 pub(crate) fn clip_rectangle_callback(
     pipe: ClipRectanglePipeline,
     bounds: [f32; 4],
     corner_radius: f32,
 ) -> PrepareCallback {
-    // ClipParams: bounds (vec4) + radii (vec4) = 32 bytes.
     let mut bytes = [0u8; 32];
     for (i, f) in bounds.iter().enumerate() {
         bytes[i * 4..(i + 1) * 4].copy_from_slice(&f.to_ne_bytes());
@@ -87,10 +63,6 @@ pub(crate) fn clip_rectangle_callback(
     })
 }
 
-/// Build a render-graph encode callback for one `brush_blur` pass.
-/// `step_x` / `step_y` are the texel-space sample offsets:
-/// `(1/W, 0)` for horizontal, `(0, 1/H)` for vertical. Run two
-/// callbacks back-to-back (H then V) for a separable 2-D blur.
 pub(crate) fn blur_pass_callback(
     pipe: BrushBlurPipeline,
     sampler: Arc<wgpu::Sampler>,
@@ -147,18 +119,11 @@ pub(crate) fn blur_pass_callback(
     })
 }
 
-/// Build a render-graph encode callback that applies a 4x5 color matrix to its
-/// single input texture (CSS `filter` color functions). `matrix` is row-major
-/// `[f32; 20]`: indices `row*5 + 0..4` are the `[r,g,b,a]` coefficients for that
-/// output row, index `row*5 + 4` the bias. Packed to match the WGSL
-/// `ColorMatrixParams { row0..row3: vec4, bias: vec4 }` (80 bytes). Mirrors
-/// [`blur_pass_callback`].
 pub(crate) fn color_matrix_callback(
     pipe: ColorMatrixPipeline,
     sampler: Arc<wgpu::Sampler>,
     matrix: [f32; 20],
 ) -> PrepareCallback {
-    // 4 rows of vec4 (the r,g,b,a coefficients) + a bias vec4 (column 4).
     let mut bytes = [0u8; 80];
     for row in 0..4 {
         for col in 0..4 {

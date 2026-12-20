@@ -1,9 +1,3 @@
-// Copyright 2026 Mark Alan Boykin
-// This Source Code Form is subject to the terms of the Mozilla Public
-// License, v. 2.0. If a copy of the MPL was not distributed with this
-// file, You can obtain one at https://mozilla.org/MPL/2.0/.
-// SPDX-License-Identifier: MPL-2.0
-
 use super::{BackendAdmissionError, VelloBackend};
 use crate::scene::{
     GradientKind, NO_CLIP, PathOp, Scene, SceneBlendMode, SceneClip, SceneCompose, SceneGradient,
@@ -126,7 +120,6 @@ pub(super) struct ImagePaint {
     pub transform: Affine,
 }
 
-/// Called only after complete resource and operation admission.
 pub(super) fn lower_admitted<C: SparseContext>(
     context: &mut C,
     scene: &Scene,
@@ -143,7 +136,6 @@ pub(super) fn lower_admitted<C: SparseContext>(
     )
 }
 
-/// Keep original indices when an isolated element becomes one image.
 pub(super) fn lower_indexed<'a, C: SparseContext>(
     context: &mut C,
     scene: &Scene,
@@ -220,9 +212,6 @@ pub(super) fn lower_indexed<'a, C: SparseContext>(
                 let world = transform(&scene.transforms[rect.transform_id as usize]);
                 let clip = primitive_clip(rect.clip_rect, rect.clip_corner_radii);
                 if let Some(path) = clip.as_ref() {
-                    // Primitive clips are carried in device space, unlike
-                    // the primitive itself. Match the Classic adapter by
-                    // recording the clip under identity.
                     context.set_transform(Affine::IDENTITY);
                     context.push_layer(Some(path), None, None);
                 }

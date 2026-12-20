@@ -61,15 +61,11 @@ fn main() {
             let nonempty = direct.data_as_u8_slice().chunks_exact(4).filter(|p| p[3] > 0).count();
             assert!(nonempty > 100);
             write_png(&out.join(format!("{title}.png")), &scene, direct.data_as_u8_slice());
-            // Local only: contains system font payloads; do not add to Git.
             std::fs::write(out.join(format!("{title}.scene")), scene.snapshot_postcard()).unwrap();
             receipt.push(json!({"label": title, "size": [size.0,size.1], "ops":scene.ops.len(),"glyphs":glyphs,"fonts":scene.fonts.len()-1,"images":scene.image_sources.len(),
                 "accessible_name":names[index],"retained_pixel_identity":true,"fragment_generation":ledger.generation(id),"hybrid_source_admission":true,
                 "gpu_initialized":false,"direct_cpu_ms":direct_ms,"retained_cpu_ms":retained_ms,"nonempty_pixels":nonempty}));
         }
-        // Explicit CPU snapshot composition: an actual stylesheet preview's
-        // raster becomes a CPU-owned image. This performs no GPU readback and
-        // does not substitute pixels for missing whole-workshop capture resources.
         let pixels = stylesheet_pixels.unwrap();
         assert!(pixels.chunks_exact(4).all(|pixel| pixel[3] == 255));
         let image = netrender::ImageData::from_bytes(size.0, size.1, pixels);

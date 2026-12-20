@@ -1,12 +1,3 @@
-// Copyright 2026 Mark Alan Boykin
-// This Source Code Form is subject to the terms of the Mozilla Public
-// License, v. 2.0. If a copy of the MPL was not distributed with this
-// file, You can obtain one at https://mozilla.org/MPL/2.0/.
-// SPDX-License-Identifier: MPL-2.0
-
-//! VB2 image/session acceptance. CPU tests never request a GPU device.
-//! These synthetic semantic anchors do not constitute specimen-panel acceptance.
-
 #![cfg(any(feature = "vello-cpu", feature = "vello-hybrid"))]
 #![cfg(feature = "classic-vello")]
 
@@ -72,7 +63,6 @@ fn near(actual: [u8; 4], expected: [u8; 4], tolerance: u8) {
 }
 
 fn semantic_images(session: &mut impl Session) {
-    // Each quadrant is independent: detects UV orientation as well as affine/clip errors.
     let mut quadrants = Vec::new();
     for y in 0..4 {
         for x in 0..4 {
@@ -104,7 +94,6 @@ fn semantic_images(session: &mut impl Session) {
         assert_eq!(pixel(&bytes, x, y)[3], 0, "device-space clip at {x},{y}");
     }
 
-    // A sprite subrect must not pick up adjacent red/blue texels at its borders.
     session
         .set(
             KEY,
@@ -135,7 +124,6 @@ fn semantic_images(session: &mut impl Session) {
         "negative control: adjacent blue texel contributes"
     );
 
-    // The center seam distinguishes the two samplers without byte-wide raster comparisons.
     session
         .set(
             KEY,
@@ -155,8 +143,6 @@ fn semantic_images(session: &mut impl Session) {
         "bilinear seam {seam:?}"
     );
 
-    // Premultiplied tint and straight source alpha have separate contributions.
-    // An opaque black backdrop makes the result independent of output alpha storage convention.
     session.set(KEY, solid([255, 255, 255, 128])).unwrap();
     let mut scene = Scene::new(DIM, DIM);
     scene.push_rect(0.0, 0.0, DIM as f32, DIM as f32, [0.0, 0.0, 0.0, 1.0]);
@@ -215,7 +201,6 @@ fn source_lifecycle(session: &mut impl Session) {
     let first = session.stats();
     session.set(KEY, original).unwrap();
     scene.image_sources.clear();
-    // Omission is not deletion, and the same blob does not hydrate/upload again.
     near(
         pixel(&session.render(&scene).unwrap(), 24, 24),
         [255, 0, 0, 255],
@@ -263,7 +248,6 @@ fn source_lifecycle(session: &mut impl Session) {
         2,
     );
 
-    // Failed replacements and malformed scene overrides must preserve the prior source.
     assert!(matches!(
         session.set(KEY, ImageData::from_bytes(2, 2, vec![0; 15])),
         Err(SparseSessionError::InvalidImage { key: KEY, .. })
@@ -304,7 +288,6 @@ fn source_lifecycle(session: &mut impl Session) {
     image(&mut projective).transform_id = projective.push_transform(matrix);
     let projected = session.render(&projective).unwrap();
     assert_eq!(pixel(&projected, 24, 24)[3], 0);
-    // Finite perspective is now admitted, never nonfinite input.
     projective.transforms.last_mut().unwrap().m[3] = f32::NAN;
     assert!(matches!(
         session.render(&projective),
@@ -339,7 +322,6 @@ fn source_budget(session: &mut impl Session) {
         [255, 0, 0, 255],
         2,
     );
-    // Replacing at capacity must release the previous derived image, not require a spare slot.
     session.set(KEY, solid([0, 0, 255, 255])).unwrap();
     near(
         pixel(&session.render(&scene).unwrap(), 24, 24),
@@ -485,7 +467,6 @@ mod hybrid {
                 &mut encoder,
                 &self.texture,
             );
-            // Submit even on refusal: catches clear/draw commands accidentally encoded before preflight.
             self.handles.queue.submit([encoder.finish()]);
             let after = self.readback.read_rgba8_texture(&self.texture, DIM, DIM);
             if result.is_err() {

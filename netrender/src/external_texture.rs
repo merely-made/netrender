@@ -1,27 +1,7 @@
-// Copyright 2026 Mark Alan Boykin
-// This Source Code Form is subject to the terms of the Mozilla Public
-// License, v. 2.0. If a copy of the MPL was not distributed with this
-// file, You can obtain one at https://mozilla.org/MPL/2.0/.
-// SPDX-License-Identifier: MPL-2.0
-
-//! Same-device external texture composition.
-//!
-//! This is the zero-copy lane for producer textures that already live
-//! on the renderer's `wgpu::Device` (WebGL canvases, video frames,
-//! or embedder-owned render targets). Unlike vello's
-//! `register_texture` path, this pass samples the producer texture
-//! directly; the source texture does not need `COPY_SRC` usage.
-
 pub use crate::external_key::{
     EXTERNAL_IMAGE_KEY_BASE, ExternalTexturePlacement, SourceAlpha, external_image_key,
 };
 
-/// GPU-stage a sampled producer into a Vello-importable texture.
-///
-/// Vello's `register_texture` requires `COPY_SRC` and straight alpha. This
-/// pass samples the source, so it accepts producer views with no `COPY_SRC`
-/// usage, unpremultiplies when required, and writes an `Rgba8Unorm`
-/// `COPY_SRC` staging texture without CPU readback.
 pub(crate) struct ExternalImageStagingPipeline {
     layout: wgpu::BindGroupLayout,
     straight: wgpu::RenderPipeline,
@@ -119,14 +99,9 @@ struct Out { @builtin(position) position: vec4<f32>, @location(0) uv: vec2<f32> 
 #[cfg(test)]
 mod tests;
 
-/// One same-device external texture draw scheduled into a frame.
 pub struct ExternalTextureComposite<'a> {
     pub source_view: &'a wgpu::TextureView,
     pub placement: ExternalTexturePlacement,
-    /// Number of ordinary [`crate::scene::SceneOp`]s that should paint
-    /// before this external texture. `usize::MAX` keeps the legacy
-    /// "topmost overlay" behavior for call sites that do not care
-    /// about interleaving.
     pub scene_op_boundary: usize,
 }
 
@@ -190,9 +165,6 @@ fn vs_main(@builtin(vertex_index) vertex_index: u32) -> VsOut {
 fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
     let color = textureSample(source_texture, source_sampler, in.uv);
     let opacity = clamp(params.viewport_opacity.z, 0.0, 1.0);
-    // `.w` selects the source alpha convention: 0 = straight (the blend
-    // multiplies RGB by src alpha), 1 = premultiplied (RGB already carries
-    // alpha, so scale the whole tuple to apply the extra opacity).
     if (params.viewport_opacity.w > 0.5) {
         return vec4<f32>(color.rgb * opacity, color.a * opacity);
     }
@@ -202,9 +174,7 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
 
 #[derive(Clone)]
 pub(crate) struct ExternalTexturePipeline {
-    /// `ALPHA_BLENDING` (straight-alpha source).
     straight: wgpu::RenderPipeline,
-    /// `PREMULTIPLIED_ALPHA_BLENDING` (premultiplied source, e.g. webview OSR).
     premultiplied: wgpu::RenderPipeline,
     layout: wgpu::BindGroupLayout,
     sampler: wgpu::Sampler,
@@ -257,9 +227,6 @@ pub(crate) fn build_external_texture_pipeline(
         immediate_size: 0,
     });
 
-    // Two pipelines that differ only in blend state; the shader branches on the
-    // packed mode value to apply opacity correctly for each. Selected per draw
-    // by the placement's `SourceAlpha`.
     let make_pipeline = |blend: wgpu::BlendState, label: &str| {
         device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
             label: Some(label),
@@ -348,12 +315,6 @@ fn params_bytes(
     bytes
 }
 
-/// Encode one external-texture composite into a caller-owned command encoder.
-///
-/// The returned flag is false when the placement is empty or fully
-/// transparent. Keeping the encoder ownership with the caller lets this
-/// operation participate in a graph/executor batch; the legacy convenience
-/// wrapper below still submits one private encoder for existing callers.
 pub(crate) fn encode_external_texture(
     device: &wgpu::Device,
     pipe: &ExternalTexturePipeline,
@@ -394,7 +355,6 @@ pub(crate) fn encode_external_texture(
     true
 }
 
-/// Prepare the commands for one executor-owned external-texture pass.
 pub(crate) fn external_texture_commands(
     device: &wgpu::Device,
     pipe: &ExternalTexturePipeline,

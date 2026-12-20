@@ -1,15 +1,3 @@
-// Copyright 2026 Mark Alan Boykin
-// This Source Code Form is subject to the terms of the Mozilla Public
-// License, v. 2.0. If a copy of the MPL was not distributed with this
-// file, You can obtain one at https://mozilla.org/MPL/2.0/.
-// SPDX-License-Identifier: MPL-2.0
-
-//! RG2a: the same two semantic scenes are admitted by all three Vello adapters.
-//!
-//! This corpus deliberately stops at geometry, transforms, clips, gradients,
-//! and nested layers. Images, text, and retained fragments are refusal cases
-//! until the sparse adapters have real resource hydration/registry seams.
-
 #![cfg(all(feature = "vello-all", not(target_arch = "wasm32")))]
 #![cfg(feature = "classic-vello")]
 
@@ -197,8 +185,6 @@ fn hybrid_pixels(handles: &netrender_device::WgpuHandles, scene: &Scene) -> Vec<
         .expect("Hybrid fixture render");
     handles.queue.submit([encoder.finish()]);
     let bytes_per_row = width * 4;
-    // Reuse Netrender's readback path through a temporary renderer would
-    // change the ownership under test, so issue a small explicit map here.
     let padded = bytes_per_row.next_multiple_of(wgpu::COPY_BYTES_PER_ROW_ALIGNMENT);
     let buffer = handles.device.create_buffer(&wgpu::BufferDescriptor {
         label: Some("rg2a Hybrid readback"),
@@ -240,8 +226,6 @@ fn hybrid_pixels(handles: &netrender_device::WgpuHandles, scene: &Scene) -> Vec<
     });
     handles
         .device
-        // This copy follows the producer render on the same queue. Waiting
-        // for our copy submission covers both without an unbounded first wait.
         .poll(wgpu::PollType::Wait {
             submission_index: Some(submission),
             timeout: Some(std::time::Duration::from_secs(5)),

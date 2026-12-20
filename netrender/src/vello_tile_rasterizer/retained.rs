@@ -1,39 +1,3 @@
-// Copyright 2026 Mark Alan Boykin
-// This Source Code Form is subject to the terms of the Mozilla Public
-// License, v. 2.0. If a copy of the MPL was not distributed with this
-// file, You can obtain one at https://mozilla.org/MPL/2.0/.
-// SPDX-License-Identifier: MPL-2.0
-
-//! Roadmap E4 (spike) — retained fragments.
-//!
-//! A consumer registers a [`SceneFragment`] once, receives a
-//! [`FragmentId`], and thereafter *places* it per frame
-//! (`Scene::place_fragment`) instead of re-pushing its ops. The
-//! rasterizer caches the fragment's lowered `vello::Scene` across
-//! frames and composes placements with `vello::Scene::append(_,
-//! Some(affine))`, so a placement-only change (pan / scroll / drag)
-//! costs an append rather than a re-lower. Content changes go through
-//! `update_fragment`, which bumps the generation and drops the cached
-//! lowering.
-//!
-//! Design: `netrender-notes/2026-08-10_fragment_retention_design.md`.
-//! The measured motivation is the pan table in
-//! `examples/e1_damage_profile.rs`: 12.9 ms vs 1.2 ms at 4096²
-//! pre-spike, all CPU, for a placement-only change.
-//!
-//! Scenes containing `SceneOp::Fragment` take this module's master
-//! path and bypass the tile cache entirely; scenes without fragments
-//! keep the exact pre-E4 tile path.
-//!
-//! Layer scopes are hoisted onto the master: `PushLayer` / `PopLayer`
-//! flush the pending run and then push / pop on the master
-//! `vello::Scene` itself, so a placement inside an open layer appends
-//! its cached lowering *into* that layer (genet T4, 2026-09-16).
-//! Before that the layer lived in the run's sub-scene and a
-//! layer-scoped placement had to inline un-retained. One spike
-//! limitation survives: nested fragments (fragment content placing
-//! another fragment) are refused by both retained registries.
-
 use std::collections::hash_map::DefaultHasher;
 use std::collections::HashMap;
 use std::hash::Hasher;
@@ -49,39 +13,22 @@ use crate::vello_rasterizer::{
 
 use super::VelloTileRasterizer;
 
-/// One registered fragment plus its cached lowering.
 pub(super) struct RetainedFragment {
-    /// Bumped by `update_fragment`; participates in the frame
-    /// signature so content changes rebuild the master.
     generation: u64,
-    /// The content, kept for (re-)lowering.
     fragment: SceneFragment,
-    /// Cached lowering, dropped on update. Lazy: first placement
-    /// lowers.
     lowered: Option<vello::Scene>,
 }
 
-/// Registry + cached master + receipt counters, one per rasterizer.
 #[derive(Default)]
 pub(crate) struct RetainedState {
     fragments: HashMap<FragmentId, RetainedFragment>,
     next_id: FragmentId,
-    /// `(signature, master)` of the last fragment-path frame. Reused
-    /// wholesale when the signature matches.
     cached_master: Option<(u64, vello::Scene)>,
-    /// Times a fragment was lowered (receipt: retention means this
-    /// does not grow under placement-only change).
     lower_count: u64,
-    /// Times the cached master was reused wholesale (receipt for the
-    /// unchanged-frame short-circuit).
     master_hits: u64,
 }
 
 impl RetainedState {
-    /// Drop the whole-master shortcut when an image receives a new
-    /// identity (external override or a replaced scene blob) or is retired. Its frame signature contains image keys,
-    /// not override identities. Re-lower only fragments whose image draws use
-    /// one of the changed keys.
     pub(crate) fn invalidate_image_override_cache(&mut self, keys: &[ImageKey]) {
         self.cached_master = None;
         for fragment in self.fragments.values_mut() {
@@ -116,10 +63,6 @@ impl RetainedState {
                 r.generation += 1;
                 r.fragment = fragment;
                 r.lowered = None;
-                // Content changed; the cached master (which composed
-                // the old lowering) is stale regardless of signature
-                // arithmetic, and the generation bump ensures the
-                // signature moves too. Drop it eagerly for clarity.
                 self.cached_master = None;
                 true
             }
@@ -148,7 +91,6 @@ impl RetainedState {
     }
 }
 
-/// Does this scene take the fragment path?
 pub(super) fn has_fragments(scene: &Scene) -> bool {
     scene
         .ops
@@ -156,16 +98,6 @@ pub(super) fn has_fragments(scene: &Scene) -> bool {
         .any(|op| matches!(op, SceneOp::Fragment(_)))
 }
 
-/// Frame signature. Two frames with equal signatures compose
-/// byte-identical masters, so the cached one can be reused.
-///
-/// Direct ops hash their full field bytes via the tile cache's op
-/// hashers (the same functions whose completeness the E3 differential
-/// tests pin), plus the *resolved* transform matrix — the field hash
-/// carries only the transform id, and ids are stable across frames
-/// while their matrices move. Fragments hash identity + generation +
-/// placement matrix. Image sources participate by key, matching the
-/// tile path's bytes-under-a-stable-key-are-trusted semantics.
 fn frame_signature(scene: &Scene, state: &RetainedState) -> u64 {
     let mut h = DefaultHasher::new();
     h.write_u32(scene.viewport_width);
@@ -209,9 +141,6 @@ fn hash_matrix(h: &mut DefaultHasher, t: &Transform) {
     }
 }
 
-/// A painter-order run of leaf ops borrowed from the parent. Layers and
-/// fragments are master-level, so a run never holds `PushLayer` / `PopLayer`
-/// and its palettes never change during lowering.
 struct Run<'a> {
     view: SceneView<'a>,
     ops: Vec<&'a SceneOp>,
@@ -232,9 +161,6 @@ impl<'a> Run<'a> {
         self.is_empty = false;
     }
 
-    /// Lower what has accumulated and append it at the master's
-    /// current layer depth. Appending into an open master layer is the
-    /// move `compose_master` already makes per tile.
     fn flush_into(
         &mut self,
         master: &mut vello::Scene,
@@ -257,16 +183,6 @@ impl<'a> Run<'a> {
 }
 
 impl VelloTileRasterizer {
-    /// Roadmap E4 — build the master scene for a fragment-bearing
-    /// scene. Bypasses the tile cache: direct ops lower fresh in
-    /// painter-order runs (expected few — the retained content is the
-    /// bulk), fragment placements append cached lowerings.
-    ///
-    /// Returns a clone of the cached master on signature match. The
-    /// clone is an encoding memcpy, paid so callers keep ownership
-    /// semantics; if profiles show it mattering, the fix is an
-    /// append-from-cache path in `compose_into`, not avoiding the
-    /// cache.
     pub(super) fn build_master_scene_fragments(
         &mut self,
         scene: &Scene,
@@ -296,20 +212,15 @@ impl VelloTileRasterizer {
         let (master, relowered) = self.lower_scene_with_fragments(scene);
         compose_span.stop_recording(timings);
 
-        // This path has no dirty tiles. Report the fragments re-lowered.
         self.last_dirty_count = relowered as usize;
         self.last_dirty_tiles.clear();
         self.retained.cached_master = Some((signature, master.clone()));
         master
     }
 
-    /// Reuse registered lowerings in painter order without updating master
-    /// damage or replacing the cached master when drawing an overlay.
     pub(super) fn lower_scene_with_fragments(&mut self, scene: &Scene) -> (vello::Scene, u64) {
         let mut master = vello::Scene::new();
 
-        // Phase 12a' scene-level alpha + blend wrap, mirroring
-        // `compose_master`.
         let scene_alpha = scene.root_alpha.clamp(0.0, 1.0);
         let scene_blend = super::master::map_blend_mode(scene.root_blend_mode);
         let needs_root_layer = scene_alpha < 1.0 || scene_blend.mix != Mix::Normal;
@@ -363,14 +274,9 @@ impl VelloTileRasterizer {
                     }
                     let r = &self.retained.fragments[&f.id];
                     let affine = transform_to_affine(&scene.transforms[f.transform_id as usize]);
-                    // Open master layers, if any, contain this append
-                    // — which is the point: retention survives a layer
-                    // scope.
                     master.append(r.lowered.as_ref().unwrap(), Some(affine));
                 }
                 SceneOp::PushLayer(layer) => {
-                    // Hoisted to the master so the scope is open around
-                    // fragment appends, not buried in the run sub-scene.
                     run.flush_into(
                         &mut master,
                         self.image_data.entries(),
@@ -409,8 +315,6 @@ impl VelloTileRasterizer {
             &self.image_overrides,
         );
 
-        // An unbalanced scene would otherwise trap the root wrap inside
-        // a stray layer.
         debug_assert_eq!(layer_depth, 0, "Scene ended with unclosed PushLayer(s)");
         for _ in 0..layer_depth {
             master.pop_layer();

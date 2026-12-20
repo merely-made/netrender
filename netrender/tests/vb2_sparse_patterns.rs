@@ -1,11 +1,3 @@
-// Copyright 2026 Mark Alan Boykin
-// This Source Code Form is subject to the terms of the Mozilla Public
-// License, v. 2.0. If a copy of the MPL was not distributed with this
-// file, You can obtain one at https://mozilla.org/MPL/2.0/.
-// SPDX-License-Identifier: MPL-2.0
-
-//! Independent VB2 pattern acceptance. CPU entry points never request a device.
-//! Synthetic pixels establish admitted pattern semantics, not consumer acceptance.
 #![cfg(any(feature = "vello-cpu", feature = "vello-hybrid"))]
 #![cfg(feature = "classic-vello")]
 
@@ -79,7 +71,6 @@ fn pattern_semantics(session: &mut impl Session) {
         .unwrap();
     let mut scene = scene();
     let bytes = session.render(&scene).unwrap();
-    // The extent origin is deliberately not aligned to the 12x8 repeated tile.
     for (x, y, color) in [
         (6, 8, [255, 0, 0, 255]),
         (12, 8, [0, 255, 0, 255]),
@@ -100,7 +91,6 @@ fn pattern_semantics(session: &mut impl Session) {
     near(pixel(&uniform, 12, 8), [255, 0, 0, 255], 2);
     near(pixel(&uniform, 6, 11), [0, 0, 255, 255], 2);
 
-    // Preserve the documented Classic normalization independently on each axis.
     pattern(&mut scene).scale = [0.0, -2.0];
     let normalized = session.render(&scene).unwrap();
     near(pixel(&normalized, 5, 7), [255, 0, 0, 255], 2);
@@ -129,8 +119,6 @@ fn pattern_semantics(session: &mut impl Session) {
             );
         }
     } else {
-        // The pinned Hybrid sampler clamps neighboring taps at a repeat seam.
-        // Refuse this exact fixture instead of presenting a visibly wrong tile.
         let mut refused = scene.clone();
         refused.image_sources.insert(
             KEY,
@@ -170,7 +158,6 @@ fn pattern_semantics(session: &mut impl Session) {
         );
     }
 
-    // Source alpha and two nested opacity layers compose before the later solid.
     session.set(KEY, solid([255, 255, 255, 128])).unwrap();
     let mut layered = Scene::new(DIM, DIM);
     layered.push_rect(0.0, 0.0, 48.0, 48.0, [0.0, 0.0, 0.0, 1.0]);
@@ -289,7 +276,6 @@ fn lifecycle_and_refusals(session: &mut impl Session) {
         Err(SparseSessionError::InvalidImage { key: KEY, .. })
     ));
 
-    // The resource limits allow two sources but only one simultaneous hydrated variant.
     session.set(KEY + 1, solid([255, 255, 0, 255])).unwrap();
     let mut over_budget = scene.clone();
     over_budget.push_pattern(KEY + 1, [0.0, 0.0, 8.0, 8.0], [1.0; 2]);

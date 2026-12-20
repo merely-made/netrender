@@ -1,11 +1,3 @@
-// Copyright 2026 Mark Alan Boykin
-// This Source Code Form is subject to the terms of the Mozilla Public
-// License, v. 2.0. If a copy of the MPL was not distributed with this
-// file, You can obtain one at https://mozilla.org/MPL/2.0/.
-// SPDX-License-Identifier: MPL-2.0
-
-//! The GPU surface against the CPU reference, on the shared device.
-
 use super::*;
 use vello_sparse_common::{
     kurbo::Shape,
@@ -54,7 +46,6 @@ fn layer(blend: BlendMode, clips: &[Rect]) -> SurfaceItem {
     SurfaceItem::PushLayer(layer)
 }
 
-/// Deterministic premultiplied pixels.
 fn pattern(w: u32, h: u32) -> Vec<u8> {
     let mut out = Vec::with_capacity((w * h * 4) as usize);
     let mut seed = 0x2545_f491_u32;
@@ -87,7 +78,6 @@ fn max_diff(a: &[u8], b: &[u8]) -> u8 {
         .unwrap_or(0)
 }
 
-/// Apply each batch to both surfaces and return the largest channel difference.
 fn parity(r: &mut GpuSurfaceRenderer, batches: &[SurfaceBatch]) -> u8 {
     let mut cpu = CpuSurface::new(W, H).unwrap();
     let mut gpu = GpuSurface::new(r, W, H).unwrap();
@@ -107,7 +97,6 @@ fn backdrop_identity_blit_is_bit_exact() {
     let mut gpu = GpuSurface::new(&r, W, H).unwrap();
     cpu.write([0, 0, W, H], &pixels).unwrap();
     gpu.write(&r, [0, 0, W, H], &pixels).unwrap();
-    // An empty multiply layer forces the backdrop copy and changes nothing.
     let batch = SurfaceBatch {
         items: vec![
             layer(BlendMode::new(Mix::Multiply, Compose::SrcOver), &[]),
@@ -183,7 +172,6 @@ fn composite_modes_match_the_cpu() {
                 SurfaceItem::PopLayer,
             ],
         };
-        // The CPU blends in u8 and the GPU in f32; separable mixes round apart.
         let diff = parity(&mut r, &[base.clone(), mode]);
         eprintln!("{mix:?} {compose:?}: {diff}");
         assert!(

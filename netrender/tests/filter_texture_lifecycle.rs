@@ -1,23 +1,3 @@
-// Copyright 2026 Mark Alan Boykin
-// This Source Code Form is subject to the terms of the Mozilla Public
-// License, v. 2.0. If a copy of the MPL was not distributed with this
-// file, You can obtain one at https://mozilla.org/MPL/2.0/.
-// SPDX-License-Identifier: MPL-2.0
-
-//! Filter texture lifecycle across frames on a *reused* `Renderer`.
-//!
-//! The filter passes render each filtered layer's result into a fresh GPU
-//! texture every frame and hand it to the rasterizer under a deterministic
-//! sentinel `ImageKey`. Cached per-tile `vello::Scene`s bake the vello
-//! `ImageData` *identity*, not the key, so the key alone does not tie a reused
-//! tile to this frame's texture. Minting a new identity per frame therefore
-//! leaves every clean tile pointing at last frame's handle (the animated
-//! filtered layer stops updating / goes blank), and never retiring the old
-//! identities grows vello's paint-texture table by one per frame.
-//!
-//! Oracle: a fresh `Renderer` per frame, which has no cross-frame cache state
-//! and so cannot exhibit either failure. Byte equality against that is the
-//! load-bearing assertion; the override count is the bounded-growth receipt.
 #![cfg(feature = "classic-vello")]
 
 use netrender::scene::{SceneClip, SceneFilter, SceneLayer};
@@ -25,8 +5,6 @@ use netrender::{boot, create_netrender_instance, ColorLoad, NetrenderOptions, Re
 
 const DIM: u32 = 256;
 const TILE: u32 = 64;
-
-// ── harness ───────────────────────────────────────────────────────────
 
 fn make_target(device: &wgpu::Device) -> (wgpu::Texture, wgpu::TextureView) {
     let texture = device.create_texture(&wgpu::TextureDescriptor {
@@ -70,8 +48,6 @@ fn render_bytes(r: &Renderer, handles: &netrender::WgpuHandles, scene: &Scene) -
     r.wgpu_device.read_rgba8_texture(&target, DIM, DIM)
 }
 
-/// Pixels that differ, and where the first one is. Byte vectors this size are
-/// unreadable in a panic message; this is the comparison the assertions carry.
 fn diff_summary(a: &[u8], b: &[u8]) -> Option<String> {
     let differing: Vec<usize> = (0..a.len() / 4)
         .filter(|i| a[i * 4..i * 4 + 4] != b[i * 4..i * 4 + 4])
@@ -88,9 +64,6 @@ fn diff_summary(a: &[u8], b: &[u8]) -> Option<String> {
     ))
 }
 
-/// Receipt capture: set `NETRENDER_FILTER_CAPTURE_DIR` and every comparison
-/// this file makes writes `<name>.png` there. Off by default — the test suite
-/// asserts, it does not litter.
 fn capture(name: &str, bytes: &[u8]) {
     let Ok(dir) = std::env::var("NETRENDER_FILTER_CAPTURE_DIR") else {
         return;
@@ -107,16 +80,12 @@ fn capture(name: &str, bytes: &[u8]) {
         .expect("png data");
 }
 
-// ── content ───────────────────────────────────────────────────────────
-
 fn base_scene() -> Scene {
     let mut s = Scene::new(DIM, DIM);
     s.push_rect(0.0, 0.0, DIM as f32, DIM as f32, [0.06, 0.06, 0.08, 1.0]);
     s
 }
 
-/// A three-rect card at `(dx, dy)` — enough internal structure that a stale
-/// frame differs from a fresh one in many pixels, not a handful of edges.
 fn card(scene: &mut Scene, dx: f32, dy: f32) {
     scene.push_rect(dx, dy, dx + 96.0, dy + 72.0, [0.9, 0.9, 0.95, 1.0]);
     scene.push_rect(
@@ -135,11 +104,6 @@ fn card(scene: &mut Scene, dx: f32, dy: f32) {
     );
 }
 
-/// Element CSS `filter` on an unclipped layer: the injected filtered-result
-/// image op covers the whole viewport and is byte-identical every frame, so
-/// the tile cache sees no scene change at all and reuses every tile. That is
-/// the sharpest form of the defect — nothing but the image *identity* can
-/// carry the moved content forward.
 fn element_filter_scene(dx: f32, dy: f32) -> Scene {
     let mut s = base_scene();
     let mut l = SceneLayer::alpha(1.0);
@@ -150,9 +114,6 @@ fn element_filter_scene(dx: f32, dy: f32) -> Scene {
     s
 }
 
-/// `backdrop-filter`: a fixed pane blurs whatever moves behind it. The pane
-/// and its injected backdrop image are identical every frame; only the
-/// content *behind* moves, so again every tile of the pane is reused.
 fn backdrop_filter_scene(dx: f32, dy: f32) -> Scene {
     let mut s = base_scene();
     card(&mut s, dx, dy);
@@ -169,8 +130,6 @@ fn backdrop_filter_scene(dx: f32, dy: f32) -> Scene {
 
 const WALK: [(f32, f32); 4] = [(24.0, 20.0), (52.0, 44.0), (88.0, 66.0), (110.0, 90.0)];
 
-/// One reused renderer must match the fresh-renderer oracle on every frame of
-/// a walk. Frame 0 passes today; the regression is frame 1 onward.
 fn assert_reused_matches_fresh(what: &str, build: fn(f32, f32) -> Scene) {
     let handles = boot().expect("wgpu boot");
     let blank = render_bytes(&renderer(&handles), &handles, &base_scene());
@@ -183,9 +142,6 @@ fn assert_reused_matches_fresh(what: &str, build: fn(f32, f32) -> Scene) {
 
         let expected = render_bytes(&renderer(&handles), &handles, &scene);
 
-        // Positive controls: the frame must paint something, and it must
-        // differ from the previous frame — otherwise equality is vacuous and
-        // a renderer that froze on frame 0 would "pass".
         let slug = what.replace(' ', "_");
         capture(&format!("{slug}_frame{i}_reused"), &got);
         capture(&format!("{slug}_frame{i}_fresh"), &expected);
@@ -221,12 +177,6 @@ fn backdrop_filter_reused_renderer_tracks_moving_content() {
     assert_reused_matches_fresh("backdrop filter", backdrop_filter_scene);
 }
 
-// ── bounded growth ────────────────────────────────────────────────────
-
-/// The filter passes register at most one GPU texture per filtered layer in
-/// the frame, for the renderer's whole life — not one per frame. These scenes
-/// carry exactly one filtered layer each, so the bound is 1. Before the
-/// key/handle reuse scheme this counter equalled the frame number.
 fn assert_bounded_overrides(what: &str, build: fn(f32, f32) -> Scene, bound: usize) {
     const FRAMES: usize = 60;
     let handles = boot().expect("wgpu boot");
@@ -255,8 +205,6 @@ fn backdrop_filter_texture_table_stays_bounded() {
     assert_bounded_overrides("backdrop filter", backdrop_filter_scene, 1);
 }
 
-/// A filtered layer that goes away must not leave its texture registered:
-/// the table shrinks back to zero once nothing in the scene is filtered.
 #[test]
 fn retiring_the_filter_retires_its_texture() {
     let handles = boot().expect("wgpu boot");
@@ -278,11 +226,6 @@ fn retiring_the_filter_retires_its_texture() {
     );
 }
 
-// ── static content still reuses tiles ─────────────────────────────────
-
-/// The reason the old policy existed: a clean tile must still resolve its
-/// filter image. Handle reuse keeps that true without the leak — an
-/// unchanged filtered scene must dirty no tile at all on the second frame.
 fn assert_static_reuses_tiles(what: &str, build: fn(f32, f32) -> Scene) {
     let handles = boot().expect("wgpu boot");
     let r = renderer(&handles);
@@ -317,9 +260,6 @@ fn static_backdrop_filter_reuses_tiles() {
     assert_static_reuses_tiles("backdrop filter", backdrop_filter_scene);
 }
 
-/// Names the adapter the byte-equality receipts were taken on. Not an
-/// assertion about the host — a line in the log so a receipt can be read
-/// back later and attributed.
 #[test]
 fn report_adapter() {
     let handles = boot().expect("wgpu boot");

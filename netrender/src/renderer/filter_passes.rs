@@ -1,12 +1,3 @@
-// Copyright 2026 Mark Alan Boykin
-// This Source Code Form is subject to the terms of the Mozilla Public
-// License, v. 2.0. If a copy of the MPL was not distributed with this
-// file, You can obtain one at https://mozilla.org/MPL/2.0/.
-// SPDX-License-Identifier: MPL-2.0
-
-//! Box-shadow mask synthesis and the backdrop-filter pass (the filter
-//! dispatcher + prefix render). See [`super`].
-
 use std::sync::Arc;
 
 use crate::scene::{ImageKey, Scene};
@@ -22,9 +13,6 @@ mod alpha;
 mod backdrop;
 
 impl Renderer {
-    /// Build the crate-local execution plan used by the public box-shadow
-    /// helper. Keeping plan construction separate lets the measurement receipt
-    /// observe graph construction independently from allocation and encoding.
     pub(crate) fn build_box_shadow_plan(
         &self,
         dim: u32,
@@ -43,7 +31,6 @@ impl Renderer {
 
         let device = self.wgpu_device.core.device.clone();
         let mask_format = wgpu::TextureFormat::Rgba8Unorm;
-        // `invert` builds a `1 - coverage` mask (the inset-shadow primitive).
         let clip_pipe = self
             .wgpu_device
             .ensure_clip_rectangle(mask_format, true, invert);
@@ -51,9 +38,6 @@ impl Renderer {
         let sampler = make_bilinear_sampler(&device);
 
         let (level, passes, step_px) = blur_kernel_plan_with_downscale(blur_radius_px);
-        // Roadmap R5: large blurs run at a downscaled work resolution, then
-        // upscale to the target. A `step_px` pixel at `scaled_dim` represents
-        // `level * step_px` pixels at full size.
         let scaled_dim = (dim / level).max(1);
         let scaled_extent = wgpu::Extent3d {
             width: scaled_dim,
@@ -88,8 +72,6 @@ impl Renderer {
 
         let mut prev = mask;
         if level > 1 {
-            // A zero-step blur performs repeated bilinear samples at the same
-            // UV, giving the downscale the prefiltering the cascade expects.
             let down = graph.transient_image(TransientImageDesc {
                 size: scaled_extent,
                 format: mask_format,
@@ -107,7 +89,6 @@ impl Renderer {
             prev = down;
         }
 
-        // Chain N horizontal/vertical blur pairs at the work resolution.
         for pass_index in 0..passes {
             let horizontal = graph.transient_image(TransientImageDesc {
                 size: scaled_extent,
@@ -141,8 +122,6 @@ impl Renderer {
         }
 
         if level > 1 {
-            // The matching zero-step bilinear pass returns the result to the
-            // caller's full-resolution target.
             let up = graph.transient_image(TransientImageDesc {
                 size: full_extent,
                 format: mask_format,
@@ -185,43 +164,6 @@ impl Renderer {
         )
     }
 
-    /// Phase 11c' — build a blurred rounded-rect coverage texture
-    /// suitable for use as a CSS-style box-shadow mask, register
-    /// it under `key`, and make it addressable from subsequent
-    /// `render_vello` calls.
-    ///
-    /// The caller composites by referencing `key` in a
-    /// [`Scene::push_image_full`] (or `_rounded`) call with a
-    /// chromatic tint matching the desired shadow color. The
-    /// shadow's "spread" is encoded via the size of `bounds`; its
-    /// "blur" is encoded via the blur step (typically `1 / DIM`
-    /// for a 5-tap effective radius); its "offset" is encoded by
-    /// where the user composites the mask.
-    ///
-    /// # Internals
-    ///
-    /// Runs a render graph containing:
-    ///   1. `cs_clip_rectangle` writes a coverage mask matching
-    ///      `bounds` + `corner_radius` into a fresh
-    ///      `Rgba8Unorm` `dim × dim` texture.
-    ///   2. Large radii optionally downsample the mask.
-    ///   3. N pairs of separable `brush_blur` passes (H then V),
-    ///      each pass running the 5-tap binomial kernel. N and the
-    ///      per-pass step are chosen by `blur_kernel_plan` so the
-    ///      cumulative Gaussian σ matches `blur_radius_px / 2`
-    ///      (the standard CSS blur-radius → σ relation).
-    ///   4. A downsampled cascade is upscaled to `dim × dim`.
-    ///
-    /// `blur_radius_px` is in target-pixel units: `0.0` is no
-    /// blur (single tight pass), `8.0` matches a CSS
-    /// `box-shadow: 0 0 8px` shadow's spread, and so on.
-    ///
-    /// The final texture is registered with the vello rasterizer
-    /// via `insert_image_vello`.
-    ///
-    /// # Panics
-    ///
-    /// If `enable_vello` was false at construction.
     pub fn build_box_shadow_mask(
         &self,
         key: ImageKey,
@@ -238,46 +180,6 @@ impl Renderer {
         let (blurred, _report) = self.execute_box_shadow_plan(plan, output);
         self.insert_image_vello(key, Arc::new(blurred));
     }
-    /// Render `scene` into `target_view` via the vello-backed tile
-    /// rasterizer.
-    ///
-    /// Steps (all internal):
-    /// 1. `tile_cache.invalidate(scene)` → list of dirty tile coords.
-    /// 2. For each dirty tile, build a filtered `vello::Scene`
-    ///    containing only the primitives whose AABB intersects the
-    ///    tile's world rect.
-    /// 3. Compose all cached tile-Scenes into a master Scene with
-    ///    per-tile clip layers.
-    /// 4. One `vello::Renderer::render_to_texture` call.
-    ///
-    /// `clear` controls the base color. `Clear(c)` is the typical
-    /// case; `Load` is not supported by vello's compute pipeline
-    /// (which always overwrites the entire target) and is treated
-    /// as `Clear(transparent)` for API compatibility.
-    ///
-    /// Apply backdrop + element `filter` preprocessing to `scene` if any filter
-    /// is present, returning the rewritten scene; `None` when there is nothing to
-    /// do (the fast path). Backdrop filters run first (they read the unfiltered
-    /// prefix), then element CSS `filter` on the result (the layer's own output).
-    /// Shared by every render entry so filters apply on all paths.
-    ///
-    /// Filter-result texture policy (both passes share it, via
-    /// [`Self::publish_filter_texture`]). Each filtered layer owns a *slot* —
-    /// a deterministic sentinel `ImageKey`, assigned by painter order. A slot
-    /// registers its GPU texture with Vello once and thereafter is
-    /// **refreshed in place**: `refresh_texture` swaps the backing texture
-    /// while keeping the Vello `ImageData` identity that cached per-tile
-    /// Scenes baked in. That is what makes the three requirements hold at
-    /// once — a reused tile resolves the handle it was baked with and sees
-    /// this frame's pixels through it; a tile whose filter input moved is
-    /// dirty by the ordinary scene diff (the injected image op's bounds / uv /
-    /// key changed) and re-bakes; and the live handle count stays at one per
-    /// filtered layer instead of one per frame. Slots the frame no longer
-    /// claims are unregistered by [`Self::retire_unused_filter_slots`]; a tile
-    /// that referenced one necessarily held an image op the scene has dropped,
-    /// so it is already dirty and needs no extra invalidation. Only a slot
-    /// whose texture changes SIZE mints a new identity, and that path clears
-    /// the tile cache explicitly, because the baked handle is then stale.
     pub(super) fn preprocess_filters(
         &self,
         scene: &Scene,
@@ -287,7 +189,6 @@ impl Renderer {
         #[cfg(not(feature = "classic-vello"))]
         let () = match self.unavailable {};
         if !has_backdrop_filter(scene) && !has_element_filter(scene) {
-            // A page that stopped filtering must not keep the textures alive.
             self.retire_unused_filter_slots(rast, &[]);
             return Ok(None);
         }
@@ -305,15 +206,6 @@ impl Renderer {
         Ok(Some(pre))
     }
 
-    /// Hand `texture` to the rasterizer as filter slot `key`, reusing the
-    /// slot's existing Vello handle when the size matches (the frame-to-frame
-    /// case) and minting a fresh one only when it cannot. Records `key` in
-    /// `used` so [`Self::retire_unused_filter_slots`] keeps it.
-    ///
-    /// The mint path is the one that invalidates: a new `ImageData` identity
-    /// is invisible to the tile hash (a scene's `ImageKey` is deliberately
-    /// stable across resource replacement), so every cached tile that baked
-    /// the old handle has to re-bake.
     pub(super) fn publish_filter_texture(
         &self,
         rast: &mut crate::vello_tile_rasterizer::VelloTileRasterizer,
@@ -336,17 +228,11 @@ impl Renderer {
             peniko::ImageAlphaType::AlphaPremultiplied,
         );
         if known && identity_changed {
-            // Only a slot already live in the prior frame can have stale
-            // scene references. First registration cannot invalidate a
-            // retained fragment that does not reference this key.
             tc.clear();
         }
         slots.insert(key);
     }
 
-    /// Unregister every filter slot the current frame did not claim. A cheap
-    /// no-op on the ordinary frame (nothing registered, or the same slots as
-    /// last frame).
     pub(super) fn retire_unused_filter_slots(
         &self,
         rast: &mut crate::vello_tile_rasterizer::VelloTileRasterizer,
@@ -371,18 +257,6 @@ impl Renderer {
             slots.remove(&key);
         }
     }
-    /// Roadmap D1 — pre-process backdrop filters: for each layer
-    /// carrying a [`SceneFilter`], render the scene-prefix to an
-    /// intermediate texture, blur it, register as an `ImageKey`,
-    /// and inject a `SceneImage` covering the layer's bounds at the
-    /// start of the layer's scope. Returns the augmented Scene with
-    /// `backdrop_filter` cleared (the work has been done).
-    ///
-    /// First-cut scope: handles every backdrop-filter layer in the
-    /// scene's op order, but each prefix is rendered independently
-    /// (no sharing). For typical UI usage (one or two backdrop
-    /// elements) this is fine; heavier consumers can revisit the
-    /// caching story when profiles surface it.
     fn preprocess_backdrop_filters(
         &self,
         scene: &Scene,
@@ -396,8 +270,6 @@ impl Renderer {
 
         let mut processed = scene.clone();
 
-        // Collect (orig_op_index, filter, bounds) for every
-        // backdrop-filter layer in painter order.
         let backdrops: Vec<(usize, SceneFilter, [f32; 4])> = scene
             .ops
             .iter()
@@ -425,31 +297,18 @@ impl Renderer {
             })
             .collect();
 
-        // Skip keys already present in the source scene, as well as the
-        // externally reserved range above this base.
         let mut next_key: ImageKey = BACKDROP_FILTER_KEY_BASE;
 
-        // Each backdrop filter shifts subsequent op indices by +1
-        // (the injected SceneImage). Track the running offset.
         let mut offset = 0_usize;
 
         for (orig_idx, filter, bounds) in backdrops {
-            // Build the prefix scene: ops up to (but not including)
-            // this PushLayer. Balance any unclosed PushLayer scopes
-            // by appending PopLayer ops to the prefix.
             let prefix = build_prefix_scene(scene, orig_idx);
 
-            // Render prefix to an intermediate texture at viewport
-            // dimensions.
             let prefix_tex = self.render_scene_to_texture(rast, tc, &prefix)?;
 
-            // Blur it. `backdrop-filter` only supports blur today; the color
-            // ops exist for element `filter` (`SceneLayer::filters`), so skip a
-            // non-blur backdrop defensively rather than mis-render it.
             let (input, radius, mirrored) = match filter {
                 SceneFilter::Blur(radius) => (prefix_tex, radius, false),
                 SceneFilter::BackdropBlurMirrored(radius) => {
-                    // Scene is public; refuse invalid crop geometry before issuing a GPU copy.
                     let valid_rect = matches!(&scene.ops[orig_idx], SceneOp::PushLayer(layer)
                         if layer.transform_id == 0 && matches!(&layer.clip, SceneClip::Rect { radii, .. } if radii.iter().all(|r| *r == 0.0)));
                     if !valid_rect
@@ -472,15 +331,11 @@ impl Renderer {
             };
             let blurred = self.build_blurred_image(input, radius, mirrored);
 
-            // Publish under this backdrop's slot on the rasterizer's
-            // `image_overrides` (Path B) — reusing the slot's Vello handle
-            // where it can, so cached tiles keep resolving it.
             while scene_uses_image_key(scene, next_key) {
                 next_key = next_key.wrapping_sub(1);
             }
             self.publish_filter_texture(rast, tc, next_key, blurred, used);
 
-            // Mirrored input is pane-sized; legacy input covers the viewport.
             let vw = scene.viewport_width as f32;
             let vh = scene.viewport_height as f32;
             let uv = if mirrored {
@@ -494,10 +349,6 @@ impl Renderer {
                 ]
             };
 
-            // Inject the SceneImage right after the PushLayer in
-            // `processed`. The PushLayer's index in `processed` is
-            // `orig_idx + offset` (because earlier injections shifted
-            // it). The SceneImage goes at `orig_idx + offset + 1`.
             let inject_idx = orig_idx + offset + 1;
             processed.ops.insert(
                 inject_idx,
@@ -517,8 +368,6 @@ impl Renderer {
                 }),
             );
 
-            // Strip the backdrop_filter from the processed
-            // PushLayer so the no-backdrop fast path renders it.
             if let SceneOp::PushLayer(l) = &mut processed.ops[orig_idx + offset] {
                 l.backdrop_filter = None;
             }
@@ -529,9 +378,6 @@ impl Renderer {
 
         Ok(processed)
     }
-    /// Render the given Scene into a fresh `Rgba8Unorm` texture at
-    /// the scene's viewport dimensions. Used by D1's backdrop
-    /// preprocessing for the prefix render.
     pub(super) fn render_scene_to_texture(
         &self,
         rast: &mut crate::vello_tile_rasterizer::VelloTileRasterizer,
@@ -559,9 +405,6 @@ impl Renderer {
         });
         let view = texture.create_view(&Default::default());
         let transparent = peniko::Color::new([0.0, 0.0, 0.0, 0.0]);
-        // Prefix/content renders are independent offscreen pictures. Sharing
-        // the retained frame cache here can report zero dirty tiles while the
-        // scratch scene store is empty, yielding a transparent filter input.
         let mut scratch_cache = TileCache::new(tc.tile_size());
         let mut scratch_scenes = std::collections::HashMap::new();
         rast.render_scaled_with(

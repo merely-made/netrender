@@ -1,23 +1,3 @@
-// Copyright 2026 Mark Alan Boykin
-// This Source Code Form is subject to the terms of the Mozilla Public
-// License, v. 2.0. If a copy of the MPL was not distributed with this
-// file, You can obtain one at https://mozilla.org/MPL/2.0/.
-// SPDX-License-Identifier: MPL-2.0
-
-//! Roadmap C4 — variable-font axis interpolation receipts.
-//!
-//! Pure CPU. Verifies:
-//!
-//! 1. `SceneGlyphRun.font_axis_values` defaults to empty when
-//!    constructed via the existing `push_glyph_run` helper.
-//! 2. `push_glyph_run_variable` applies the supplied axis values.
-//! 3. Changing `font_axis_values` invalidates the tile cache (the
-//!    rendered weight changes, so the tile hash must change).
-//!
-//! Visual verification of "three weights in one frame look
-//! distinct" requires a variable font on disk (e.g., Bahnschrift
-//! on Windows, Roboto Flex on Linux). That GPU smoke lives at the
-//! end of this file and skips vacuously when no VF is available.
 #![cfg(feature = "classic-vello")]
 
 use std::sync::Arc;
@@ -32,8 +12,6 @@ const TILE: u32 = 32;
 fn make_scene_with_run(axis_values: Vec<(SceneFontAxisTag, f32)>) -> Scene {
     let mut scene = Scene::new(64, 64);
     let font_id = scene.push_font(FontBlob {
-        // Empty bytes — only used for hash invariants here, not
-        // GPU rendering.
         data: Blob::new(Arc::new(vec![0u8; 1])),
         index: 0,
     });
@@ -98,7 +76,7 @@ fn pc4_axis_value_change_invalidates_tile() {
     let mut scene = make_scene_with_run(vec![(*b"wght", 400.0)]);
     let mut cache = TileCache::new(TILE);
     let _ = cache.invalidate(&scene);
-    let _ = cache.invalidate(&scene); // unchanged: 0 dirty
+    let _ = cache.invalidate(&scene);
 
     if let SceneOp::GlyphRun(r) = scene.ops.last_mut().unwrap() {
         r.font_axis_values[0].1 = 700.0;
@@ -156,8 +134,6 @@ fn pc4_unchanged_axis_values_keep_tiles_clean() {
     assert_eq!(dirty.len(), 0, "unchanged axis values: no dirty tiles");
 }
 
-// ── GPU smoke (skipped without a variable font on disk) ───────────────
-
 mod gpu_smoke {
     use std::sync::Arc;
 
@@ -169,13 +145,9 @@ mod gpu_smoke {
     const DIM: u32 = 256;
     const TILE_SIZE: u32 = 64;
 
-    /// Try a list of paths likely to hold a variable Latin font.
-    /// Returns bytes if any matches.
     fn try_load_variable_font() -> Option<(Vec<u8>, &'static str)> {
         let candidates: &[&str] = &[
-            // Windows 10+: Bahnschrift is a variable font.
             r"C:\Windows\Fonts\bahnschrift.ttf",
-            // Linux: Roboto Flex (sometimes installed).
             "/usr/share/fonts/truetype/roboto-flex/RobotoFlex.ttf",
             "/usr/share/fonts/roboto-flex/RobotoFlex.ttf",
         ];
@@ -218,9 +190,6 @@ mod gpu_smoke {
         Some(font.charmap().map(ch as u32)?.to_u32())
     }
 
-    /// Render a single glyph at `wght = w` and return the row of
-    /// pixels at the glyph's vertical center. Used to compare
-    /// renders across weight values.
     fn render_glyph_at_weight(w: f32) -> Option<Vec<u8>> {
         let (font_bytes, _) = try_load_variable_font()?;
         let g_id = glyph_id_for_char(&font_bytes, 'B')?;
@@ -259,10 +228,6 @@ mod gpu_smoke {
         Some(renderer.wgpu_device.read_rgba8_texture(&target, DIM, DIM))
     }
 
-    /// Sum the luminance of all painted pixels — a coarse but
-    /// reliable signal for "how much ink the glyph painted." Heavier
-    /// weights paint more ink, so the sum should monotonically
-    /// increase with weight value.
     fn ink_load(bytes: &[u8]) -> u64 {
         bytes
             .chunks_exact(4)
@@ -288,15 +253,10 @@ mod gpu_smoke {
             light_ink, regular_ink, bold_ink
         );
 
-        // Bold paints meaningfully more than light. Allow a generous
-        // margin (10%) since some VFs have shallow weight ramps.
         assert!(
             bold_ink as f64 > light_ink as f64 * 1.1,
             "bold should paint visibly more ink than light: light={light_ink} bold={bold_ink}"
         );
-        // Regular sits between light and bold (weak monotonicity —
-        // axis-mapped renders aren't always strictly monotonic but
-        // a flagrant violation would surface a wiring bug).
         assert!(
             regular_ink >= light_ink,
             "regular should not paint less than light: light={light_ink} regular={regular_ink}"

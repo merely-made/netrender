@@ -1,7 +1,3 @@
-// Copyright 2026 Mark Alan Boykin
-// SPDX-License-Identifier: MPL-2.0
-
-//! Browser semantic fixtures; no Graphshell or hardware-conformance claim.
 #[cfg(target_arch = "wasm32")]
 mod browser {
     use netrender::{
@@ -137,7 +133,6 @@ mod browser {
                 .render(&scene, generation)
                 .map_err(js)
         }
-        // The host resizes only after complete recording succeeds.
         pub fn render_resized_case(
             &mut self,
             name: &str,

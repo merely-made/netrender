@@ -1,9 +1,3 @@
-// Copyright 2026 Mark Alan Boykin
-// This Source Code Form is subject to the terms of the Mozilla Public
-// License, v. 2.0. If a copy of the MPL was not distributed with this
-// file, You can obtain one at https://mozilla.org/MPL/2.0/.
-// SPDX-License-Identifier: MPL-2.0
-
 use super::*;
 #[cfg(feature = "vello-all")]
 use crate::scene::ImageData;
@@ -71,8 +65,6 @@ fn sparse_viewport_cpu_refusals_preserve_owned_resources() {
         let mut bad = warm.clone();
         bad.viewport_width = width;
         bad.viewport_height = height;
-        // A replacement source would invalidate the warm image cache if
-        // dimension refusal happened after resource admission/commit.
         bad.image_sources
             .insert(7, ImageData::from_bytes(1, 1, vec![0, 255, 0, 255]));
         let result = cpu.render(&bad);
@@ -139,8 +131,6 @@ fn sparse_viewport_preflight_and_free_lowerers_agree() {
             }
         }
     }
-    // The CPU depth-bucket limit is stricter than the GPU tile limit.
-    // Check the entire extra refusal band without constructing providers.
     for width in 65_409..=65_532 {
         let scene = Scene::new(width, 1);
         let error = BackendAdmissionError::ViewportTooLarge {
@@ -167,7 +157,6 @@ fn sparse_viewport_preflight_and_free_lowerers_agree() {
             Ok((width as u16, 1))
         );
     }
-    // Classic does not use the sparse provider's four-pixel/u16 grid.
     assert!(validate_scene_for_backend(VelloBackend::Classic, &Scene::new(65_535, 1)).is_ok());
 }
 
@@ -188,8 +177,6 @@ fn sparse_viewport_largest_backend_dimensions_are_accepted() {
             );
             #[cfg(feature = "vello-cpu")]
             if backend == VelloBackend::Cpu {
-                // A thin viewport exercises real CPU output at both
-                // backend boundaries without a large raster allocation.
                 assert!(scene_to_vello_cpu(&scene).is_ok());
                 let pixels = CpuSession::new(SparseResourceLimits::default())
                     .render(&scene)

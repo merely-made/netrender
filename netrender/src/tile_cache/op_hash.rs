@@ -1,18 +1,3 @@
-// Copyright 2026 Mark Alan Boykin
-// This Source Code Form is subject to the terms of the Mozilla Public
-// License, v. 2.0. If a copy of the MPL was not distributed with this
-// file, You can obtain one at https://mozilla.org/MPL/2.0/.
-// SPDX-License-Identifier: MPL-2.0
-
-//! Crate-facing per-op hashing and transform-id access, dispatching to
-//! [`super::hash`]'s field hashers.
-//!
-//! Exists for roadmap E4: the retained-fragment frame signature needs
-//! the same "what bytes identify this op" answer the tile cache uses,
-//! and duplicating the field walks would let the two drift. The E3
-//! differential tests pin the hashers' completeness; everything here is
-//! a thin dispatcher over them.
-
 use std::collections::hash_map::DefaultHasher;
 use std::hash::Hasher;
 
@@ -20,11 +5,7 @@ use crate::scene::SceneOp;
 
 use super::hash;
 
-/// Hash `op`'s full visible identity (discriminant + fields) into `h`.
-/// Does NOT hash the resolved transform matrix — callers that need
-/// positional identity mix that in themselves via
-/// [`op_transform_id`], because the field hash carries only the id.
-#[cfg_attr(not(feature = "wgpu"), allow(dead_code))] // only the wgpu Renderer reads it
+#[cfg_attr(not(feature = "wgpu"), allow(dead_code))]
 pub(crate) fn hash_op_fields(h: &mut DefaultHasher, op: &SceneOp) {
     match op {
         SceneOp::Rect(r) => {
@@ -72,9 +53,7 @@ pub(crate) fn hash_op_fields(h: &mut DefaultHasher, op: &SceneOp) {
     }
 }
 
-/// The transform id `op` resolves through, or `None` for ops that
-/// carry none (`PopLayer`).
-#[cfg_attr(not(feature = "wgpu"), allow(dead_code))] // only the wgpu Renderer reads it
+#[cfg_attr(not(feature = "wgpu"), allow(dead_code))]
 pub(crate) fn op_transform_id(op: &SceneOp) -> Option<u32> {
     match op {
         SceneOp::Rect(r) => Some(r.transform_id),

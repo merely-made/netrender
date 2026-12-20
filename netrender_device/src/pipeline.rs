@@ -1,36 +1,9 @@
-// Copyright 2026 Mark Alan Boykin
-// This Source Code Form is subject to the terms of the Mozilla Public
-// License, v. 2.0. If a copy of the MPL was not distributed with this
-// file, You can obtain one at https://mozilla.org/MPL/2.0/.
-// SPDX-License-Identifier: MPL-2.0
-
-//! RenderPipeline factories for the WGSL pipelines used by render-graph
-//! tasks (rounded-rect clip mask + separable Gaussian blur). Built
-//! synchronously at first use via the `WgpuDevice` cache.
-//!
-//! The brush_solid / brush_rect_solid / brush_image / brush_gradient
-//! factories were retired alongside netrender's batched WGSL
-//! rasterizer; vello is the sole rasterizer on main now.
-
-
-/// Phase 9A rounded-rect clip-mask pipeline. Renders a fullscreen
-/// quad outputting `Rgba8Unorm` (or any single-color target) coverage
-/// for a rounded rect. The `HAS_ROUNDED_CORNERS` specialization
-/// (Phase 9C fast path) toggles the SDF math vs. an axis-aligned
-/// step.
 #[derive(Clone)]
 pub struct ClipRectanglePipeline {
     pub pipeline: wgpu::RenderPipeline,
     pub layout: wgpu::BindGroupLayout,
 }
 
-/// Build the `cs_clip_rectangle` pipeline.
-///
-/// - `target_format`: typically `Rgba8Unorm` for use as a coverage
-///   image; any single-color format works.
-/// - `has_rounded_corners`: when `false`, specializes the WGSL
-///   `HAS_ROUNDED_CORNERS` override to skip the SDF (Phase 9C fast
-///   path).
 pub fn build_clip_rectangle(
     device: &wgpu::Device,
     target_format: wgpu::TextureFormat,
@@ -103,20 +76,12 @@ pub fn build_clip_rectangle(
     ClipRectanglePipeline { pipeline, layout }
 }
 
-/// Phase 6 separable-Gaussian-blur pipeline. No depth stencil — blur
-/// targets are off-screen intermediates that don't participate in the
-/// main scene depth buffer.
 #[derive(Clone)]
 pub struct BrushBlurPipeline {
     pub pipeline: wgpu::RenderPipeline,
     pub layout: wgpu::BindGroupLayout,
 }
 
-/// Build the `brush_blur` pipeline for `target_format`.
-///
-/// No depth, no blend (each blur pass writes opaque intermediate values).
-/// The same pipeline is used for both horizontal and vertical passes; only
-/// the `BlurParams.step` uniform differs.
 pub fn build_brush_blur(
     device: &wgpu::Device,
     target_format: wgpu::TextureFormat,
@@ -166,17 +131,12 @@ pub fn build_brush_blur(
     BrushBlurPipeline { pipeline, layout }
 }
 
-/// CSS `filter` color-matrix pipeline. Like `brush_blur`: off-screen
-/// intermediate, no depth, no blend (each pass writes the transformed pixel).
 #[derive(Clone)]
 pub struct ColorMatrixPipeline {
     pub pipeline: wgpu::RenderPipeline,
     pub layout: wgpu::BindGroupLayout,
 }
 
-/// Build the `cs_color_matrix` pipeline for `target_format`. Mirrors
-/// `build_brush_blur`; the per-filter matrix is supplied per-pass via the
-/// `ColorMatrixParams` uniform, so one pipeline serves every color filter.
 pub fn build_color_matrix(
     device: &wgpu::Device,
     target_format: wgpu::TextureFormat,

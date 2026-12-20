@@ -1,7 +1,3 @@
-"""Read-only simple-glyf coordinate/flatten decision audit, no rasterization.
-Models local primary-source FreeType/F26Dot6 arithmetic; not a Skrifa execution.
-Writes safe aggregate metrics and bounded segment samples, not font/scene blobs.
-"""
 import struct,json,math,hashlib
 from pathlib import Path
 OUT=Path(__file__).parent

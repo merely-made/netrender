@@ -1,13 +1,3 @@
-// Copyright 2026 Mark Alan Boykin
-// This Source Code Form is subject to the terms of the Mozilla Public
-// License, v. 2.0. If a copy of the MPL was not distributed with this
-// file, You can obtain one at https://mozilla.org/MPL/2.0/.
-// SPDX-License-Identifier: MPL-2.0
-
-//! Phase 10b' — real-font GPU smoke test.
-//!
-//! Loads the repository's bundled Inter subset, constructs a glyph
-//! run, runs it through render_vello, and verifies pixels are painted.
 #![cfg(feature = "classic-vello")]
 
 use std::sync::Arc;
@@ -56,10 +46,6 @@ fn make_target(device: &wgpu::Device) -> (wgpu::Texture, wgpu::TextureView) {
     (texture, view)
 }
 
-/// End-to-end smoke: load a font, push a glyph run, render, verify
-/// at least *some* pixels were painted. We don't check specific
-/// shapes, only that the
-/// rasterization pipeline produced visible output.
 #[test]
 fn p10b_01_render_real_font_glyph() {
     let handles = boot().expect("wgpu boot");
@@ -79,8 +65,6 @@ fn p10b_01_render_real_font_glyph() {
         index: 0,
     });
 
-    // Resolve glyph IDs from the fixture's cmap so the test stays valid
-    // if the bundled subset is regenerated.
     let glyphs = vec![
         Glyph {
             id: glyph_id('a'),
@@ -115,11 +99,8 @@ fn p10b_01_render_real_font_glyph() {
     renderer.render_vello(&scene, &view, ColorLoad::Clear(wgpu::Color::BLACK));
     let bytes = renderer.wgpu_device.read_rgba8_texture(&target, DIM, DIM);
 
-    // Count non-black pixels (background was cleared to black).
-    // White text-on-black should produce thousands of paint pixels.
     let mut painted = 0usize;
     for chunk in bytes.chunks_exact(4) {
-        // "Painted" = at least one of RGB above background black.
         if chunk[0] > 16 || chunk[1] > 16 || chunk[2] > 16 {
             painted += 1;
         }

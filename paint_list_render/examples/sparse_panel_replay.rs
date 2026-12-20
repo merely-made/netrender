@@ -1,14 +1,3 @@
-// Copyright 2026 Mark Alan Boykin
-// This Source Code Form is subject to the terms of the Mozilla Public
-// License, v. 2.0. If a copy of the MPL was not distributed with this
-// file, You can obtain one at https://mozilla.org/MPL/2.0/.
-// SPDX-License-Identifier: MPL-2.0
-
-//! Intact, caller-shaped PaintEnvelope replay. No layout, shaping, or font lookup.
-//! Usage: sparse_panel_replay PACKET REFERENCE.png OUTDIR cpu|hybrid|classic [--scale N]
-//! Enable replay-cpu / replay-hybrid for those modes. CPU never boots a GPU.
-//! This is a single cold replay receipt, not an interactive performance benchmark.
-
 use netrender::{Scene, SceneOp, Transform, NO_CLIP};
 use paint_list_api::{PaintCmd, PaintEnvelope};
 use serde_json::{json, Value};
@@ -25,8 +14,6 @@ use std::{
 
 type Result<T> = std::result::Result<T, Box<dyn Error>>;
 
-/// Lowercase hex SHA-256. sha2 0.11's digest array has no `LowerHex`, so bytes
-/// are encoded explicitly; the text matches the 0.10-era receipts.
 fn hash(bytes: &[u8]) -> String {
     Sha256::digest(bytes)
         .iter()
@@ -79,7 +66,6 @@ fn op_name(op: &SceneOp) -> &'static str {
     }
 }
 
-/// Validate before translation, whose missing-resource path otherwise skips draws.
 fn validate_packet(envelope: &PaintEnvelope) -> Result<()> {
     if envelope.viewport.width <= 0 || envelope.viewport.height <= 0 {
         return Err("packet has empty viewport".into());
@@ -189,7 +175,6 @@ fn validate_packet(envelope: &PaintEnvelope) -> Result<()> {
 }
 
 fn verify_identity(envelope: &PaintEnvelope, scene: &Scene) -> Result<()> {
-    // Empty shaped runs are explicit no-ops in the shared translator.
     let original: Vec<_> = envelope
         .commands
         .iter()
@@ -233,9 +218,6 @@ fn verify_identity(envelope: &PaintEnvelope, scene: &Scene) -> Result<()> {
     Ok(())
 }
 
-/// Root presentation affine, equivalent to Classic's scaled append. Geometry,
-/// glyph positions, font sizes and local layer clips stay unchanged. Primitive
-/// device clips scale separately. Keep reserved transform 0 equal to identity.
 fn physical_scene(logical: &Scene, width: u32, height: u32, scale: f32) -> Result<Scene> {
     if !scale.is_finite() || scale <= 0.0 {
         return Err("invalid presentation scale".into());
@@ -328,8 +310,6 @@ fn write_png(path: &Path, width: u32, height: u32, data: &[u8]) -> Result<()> {
     Ok(())
 }
 
-/// Classic stores straight alpha; sparse CPU/Hybrid store premultiplied alpha.
-/// Convert both to an opaque-black presentation without changing Scene ops.
 fn present_over_black(pixels: &mut [u8], backend: &str) {
     for pixel in pixels.chunks_exact_mut(4) {
         if backend == "classic" {
@@ -655,7 +635,6 @@ fn main() -> Result<()> {
     let outdir = PathBuf::from(&args[2]);
     fs::create_dir_all(&outdir)?;
     let receipt_path = outdir.join(format!("{backend}.json"));
-    // Refuse accidental replacement of earlier replay evidence.
     let receipt_file = File::options()
         .write(true)
         .create_new(true)
@@ -692,7 +671,6 @@ mod tests {
 
     #[test]
     fn receipt_hash_is_canonical_lowercase_sha256() {
-        // FIPS 180-2 vectors: the receipt text format predates sha2 0.11.
         assert_eq!(
             hash(b""),
             "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"

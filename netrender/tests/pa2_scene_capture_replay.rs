@@ -1,29 +1,3 @@
-// Copyright 2026 Mark Alan Boykin
-// This Source Code Form is subject to the terms of the Mozilla Public
-// License, v. 2.0. If a copy of the MPL was not distributed with this
-// file, You can obtain one at https://mozilla.org/MPL/2.0/.
-// SPDX-License-Identifier: MPL-2.0
-
-//! Roadmap A2 — Scene capture / replay receipts.
-//!
-//! Verifies:
-//! 1. Round-trip determinism: `snapshot → replay → snapshot` is
-//!    byte-equal, for both postcard and JSON formats.
-//! 2. Semantic round-trip: `dump_ops()` of original and replayed are
-//!    string-equal (so the two Scenes are observably indistinguishable
-//!    via the A1 inspector).
-//! 3. Blob id preservation: a `peniko::Blob<u8>` round-tripped through
-//!    snapshot/replay keeps its original id (peniko's
-//!    `Blob::PartialEq` is id-based — preserving id is what makes
-//!    captured fixtures keep their atlas-dedup identity).
-//! 4. Sorted image_sources serialization: HashMap iteration-order
-//!    nondeterminism is normalised away (a captured Scene that
-//!    inserts images in different order still snapshots identically
-//!    if the resulting key→data mapping is the same).
-//!
-//! Gated behind `--features serde`; the netrender crate's default
-//! build does not pull serde / postcard / serde_json.
-
 #![cfg(feature = "serde")]
 #![cfg(feature = "classic-vello")]
 
@@ -36,11 +10,6 @@ use netrender::scene::{
 };
 use netrender_device::SurfaceKey;
 
-/// Build a non-trivial Scene exercising every variant the
-/// snapshot/replay path needs to handle:
-/// rects, strokes, gradients, images, shapes, glyph runs, layer
-/// nesting, transforms, fonts, image_sources, compositor surfaces,
-/// and non-default scene-level alpha + blend mode.
 fn make_kitchen_sink_scene() -> Scene {
     let mut scene = Scene::new(800, 600);
 
@@ -49,8 +18,6 @@ fn make_kitchen_sink_scene() -> Scene {
 
     let xf = scene.push_transform(Transform::translate_2d(50.0, 50.0));
 
-    // Image sources, inserted in non-key-sorted order to exercise the
-    // sorted-vec serializer.
     let img_blob_a = Blob::new(Arc::new(vec![10u8, 20, 30, 40, 50, 60, 70, 80]));
     let img_blob_b = Blob::new(Arc::new(vec![90u8, 100, 110, 120]));
     scene
@@ -60,7 +27,6 @@ fn make_kitchen_sink_scene() -> Scene {
         .image_sources
         .insert(3, ImageData::from_blob(1, 1, img_blob_b));
 
-    // Font palette: register a real (synthetic) font blob.
     let font_bytes = b"FAKEFONTDATA-NOT-A-REAL-OTF-BUT-ENOUGH-FOR-ROUNDTRIP".to_vec();
     let font_blob = FontBlob {
         data: Blob::new(Arc::new(font_bytes)),
@@ -68,7 +34,6 @@ fn make_kitchen_sink_scene() -> Scene {
     };
     scene.fonts.push(font_blob);
 
-    // Ops (mixed kinds).
     scene.push_rect(10.0, 10.0, 100.0, 100.0, [1.0, 0.0, 0.0, 1.0]);
     scene.push_rect_clipped(
         20.0,
@@ -80,7 +45,6 @@ fn make_kitchen_sink_scene() -> Scene {
         [0.0, 0.0, 800.0, 600.0],
     );
 
-    // Layer scope.
     scene.ops.push(SceneOp::PushLayer(SceneLayer {
         clip: SceneClip::Rect {
             rect: [0.0, 0.0, 400.0, 400.0],
@@ -96,7 +60,6 @@ fn make_kitchen_sink_scene() -> Scene {
     scene.push_rect(50.0, 50.0, 150.0, 150.0, [0.0, 0.0, 1.0, 1.0]);
     scene.ops.push(SceneOp::PopLayer);
 
-    // Compositor surfaces.
     scene.compositor_surfaces.push(CompositorSurface::new(
         SurfaceKey(42),
         [0.0, 0.0, 100.0, 100.0],
@@ -124,7 +87,6 @@ fn postcard_roundtrip_is_byte_deterministic() {
         bytes_1, bytes_2,
         "postcard round-trip must be byte-deterministic"
     );
-    // Postcard output for a real-ish scene should not be empty.
     assert!(
         bytes_1.len() > 50,
         "postcard output suspiciously small: {} bytes",
@@ -141,7 +103,6 @@ fn json_roundtrip_is_string_deterministic() {
     let s2 = replayed.snapshot_json();
 
     assert_eq!(s1, s2, "JSON round-trip must be string-deterministic");
-    // JSON should be substantially larger than postcard for the same data.
     assert!(
         s1.len() > 200,
         "JSON output suspiciously small: {} bytes",
@@ -181,14 +142,12 @@ fn blob_ids_survive_postcard_roundtrip() {
 
     let replayed = Scene::replay_postcard(&original.snapshot_postcard()).expect("postcard replay");
 
-    // Font blob id preserved.
     assert_eq!(
         original_font_id,
         replayed.fonts[1].data.id(),
         "font blob id must survive postcard round-trip"
     );
 
-    // Image blob ids preserved per-key.
     for (key, original_id) in &original_img_ids {
         let replayed_id = replayed
             .image_sources
@@ -218,9 +177,6 @@ fn blob_ids_survive_json_roundtrip() {
 
 #[test]
 fn image_sources_insertion_order_does_not_affect_snapshot_bytes() {
-    // Two scenes with the same logical (key → data) mapping but
-    // inserted in opposite order. The sorted-vec serializer should
-    // yield byte-identical snapshots.
     let blob_a_bytes = vec![1u8, 2, 3, 4];
     let blob_b_bytes = vec![5u8, 6, 7, 8];
 
@@ -237,10 +193,6 @@ fn image_sources_insertion_order_does_not_affect_snapshot_bytes() {
         .insert(2, ImageData::from_blob(1, 1, blob_b1));
 
     let mut scene_ba = Scene::new(100, 100);
-    // Reuse the same Blob ids by reconstructing via from_raw_parts —
-    // otherwise fresh ids would be different bytes regardless of the
-    // sort. (This isolates the sort behavior from the id-mint
-    // behavior.)
     let blob_a2 = Blob::from_raw_parts(
         Arc::new(blob_a_bytes.clone()) as Arc<dyn AsRef<[u8]> + Send + Sync>,
         id_a,

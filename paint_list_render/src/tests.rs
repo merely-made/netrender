@@ -1,11 +1,3 @@
-// Copyright 2026 Mark Alan Boykin
-// This Source Code Form is subject to the terms of the Mozilla Public
-// License, v. 2.0. If a copy of the MPL was not distributed with this
-// file, You can obtain one at https://mozilla.org/MPL/2.0/.
-// SPDX-License-Identifier: MPL-2.0
-
-//! Translator unit tests.
-
 use crate::composite::merge_layers;
 
 use paint_list_api::{
@@ -17,8 +9,6 @@ use serde::{Deserialize, Serialize};
 
 use super::*;
 
-/// Minimal `PaintList` impl for driving `translate_paint_list`
-/// from tests without pulling in a producer crate.
 #[derive(Clone, Debug, Default, Deserialize, Serialize)]
 struct StubPaintList {
     viewport: DeviceIntSize,
@@ -204,8 +194,6 @@ fn nine_patch_slice_offsets_stay_within_each_source_axis() {
             .any(|op| matches!(op, netrender::SceneOp::Image(_)))
     );
 
-    // The renderer permits overlapping source corners; only individual
-    // offsets outside their own axis are rejected.
     translate_paint_cmd_stream(
         DeviceIntSize::new(32, 24),
         &[make_border(DeviceIntSideOffsets::new(3, 3, 3, 3))],
@@ -299,12 +287,6 @@ fn uniform_patterned_border_keeps_painted_segments_and_gaps_on_cpu() {
 
 #[test]
 fn translucent_colors_premultiply_at_lowering() {
-    // ColorF is unpremultiplied; scene colors are premultiplied and every
-    // consumer divides by alpha on the way back out. An unpremultiplied
-    // copy therefore over-brightened every translucent fill toward white:
-    // half-alpha pure red became (1/0.5 -> clamped) full white at half
-    // cover. Found by mesocosm's minimap, whose 35%-alpha cells rendered
-    // as a white sheet.
     let list = list_with(
         DeviceIntSize::new(64, 64),
         vec![PaintCmd::DrawRect(RectItem {

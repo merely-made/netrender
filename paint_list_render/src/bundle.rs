@@ -1,11 +1,3 @@
-// Copyright 2026 Mark Alan Boykin
-// SPDX-License-Identifier: MPL-2.0
-
-//! Portable, complete producer resources. Admission is pure: it validates the
-//! intact envelope, source snapshots, translated scene and every side channel
-//! before constructing a new image-bearing scene. It never updates a renderer
-//! cache and never drops an unavailable command or substitutes a background.
-
 use std::{
     collections::{BTreeMap, BTreeSet, HashMap, HashSet},
     sync::Arc,
@@ -29,8 +21,6 @@ pub enum ResourceEncoding {
     LinearSrgb,
 }
 
-/// The output of the actual bound producer callback. Identity and revision are
-/// producer metadata, independent of GPU textures and renderer allocation IDs.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct ProducerSource {
     pub texture_key: u64,
@@ -220,8 +210,6 @@ fn extent(width: u32, height: u32, limits: BundleLimits) -> Result<usize, Bundle
     })
 }
 
-/// Blob allocation IDs are cache mechanics, not portable scene meaning.
-/// Normalize only those IDs; painter order, fonts, pixels and geometry remain.
 pub fn scene_digest(scene: &Scene) -> Result<[u8; 32], BundleError> {
     let mut canonical = scene.clone();
     for (i, font) in canonical.fonts.iter_mut().enumerate() {
@@ -258,8 +246,6 @@ pub fn capture_digest(capture: &PortablePaintCapture) -> Result<[u8; 32], Bundle
     digest(&(digest(&capture.envelope)?, sources))
 }
 
-// Traverse serde values directly: Option::None is valid, while NaN/infinity
-// are refused at serialize_f32/f64. No JSON allocation or field-name guess.
 impl serde::ser::Error for BundleError {
     fn custom<T: std::fmt::Display>(message: T) -> Self {
         Self::Serialization(message.to_string())
@@ -749,14 +735,9 @@ fn validate_scene(
     Ok(())
 }
 
-/// Resource and graphics preflight for a standalone bound callback, before a
-/// caller hashes it or updates source/stamp caches. No external state changes.
 pub fn validate_source_scene(scene: &Scene, limits: BundleLimits) -> Result<(), BundleError> {
     validate_scene(scene, limits, &mut 0, &BTreeSet::new())
 }
-/// Preflight an entire borrowed source plan before any digest/cache work.
-/// All aggregate bytes/structure are checked first; semantic validation and
-/// finite traversal happen only after the complete plan fits its limits.
 pub fn validate_source_scenes<'a>(
     scenes: impl IntoIterator<Item = &'a Scene>,
     limits: BundleLimits,
@@ -786,9 +767,6 @@ pub fn validate_source_scenes<'a>(
     }
     Ok(())
 }
-/// Validate source limits before the canonical digest allocates font/image
-/// copies. Source callbacks may use revision zero; their output still binds
-/// the digest and must not change under a reused content stamp.
 pub fn bounded_source_scene_digest(
     scene: &Scene,
     limits: BundleLimits,
@@ -1203,9 +1181,6 @@ impl ShadowResourceRequest {
     }
 }
 
-/// Explicit encoded-sRGB alpha conversion. RGB is never matted against black.
-/// Fully transparent premultiplied pixels must carry zero RGB. Straight input
-/// may carry hidden RGB, which remains straight until normal source-over math.
 pub fn payload_to_straight(payload: &ResourcePayload) -> Result<Vec<u8>, BundleError> {
     if extent(payload.width, payload.height, BundleLimits::default())? != payload.rgba.len() {
         return Err(BundleError::InvalidPayload {
@@ -1241,8 +1216,6 @@ pub fn payload_to_straight(payload: &ResourcePayload) -> Result<Vec<u8>, BundleE
     }
     Ok(output)
 }
-/// Construct source-declared alpha bytes from a CPU renderer's premultiplied
-/// sRGB output. This conversion is explicit at capture materialization time.
 pub fn cpu_payload(
     resource: ResourceRef,
     binding: ResourceBinding,
@@ -1273,9 +1246,6 @@ pub fn cpu_payload(
     Ok(p)
 }
 
-/// Validate all resources before cloning/materializing an image-bearing scene.
-/// `expected_capture_digest` must come from the caller's selected capture,
-/// not from an untrusted incoming bundle's claimed digest.
 pub fn admit_bundle(
     bundle: &CompleteResourceBundle,
     expected_capture_digest: [u8; 32],
@@ -1384,7 +1354,6 @@ pub fn admit_bundle(
             });
         }
         add(&mut total, payload.rgba.len(), limits)?;
-        // Validate premultiplied bounds before any target/resource mutation.
         if payload.alpha == ResourceAlpha::Premultiplied
             && payload
                 .rgba

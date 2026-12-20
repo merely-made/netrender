@@ -1,27 +1,3 @@
-// Copyright 2026 Mark Alan Boykin
-// This Source Code Form is subject to the terms of the Mozilla Public
-// License, v. 2.0. If a copy of the MPL was not distributed with this
-// file, You can obtain one at https://mozilla.org/MPL/2.0/.
-// SPDX-License-Identifier: MPL-2.0
-
-//! Phase 7' — VelloTileRasterizer receipts.
-//!
-//! - `p7prime_01_first_frame_all_tiles_dirty` — full-canvas red
-//!   rect on a 4-tile (2×2) grid; first render marks all 4 tiles
-//!   dirty, output renders correctly.
-//! - `p7prime_02_unchanged_scene_no_dirty` — second render of the
-//!   same scene reports 0 dirty tiles, output identical.
-//! - `p7prime_03_localized_change` — modify only one rect's color;
-//!   only its tile re-renders.
-//! - `p7prime_04_spanning_primitive_no_double_render` — a half-
-//!   alpha rect spanning multiple tiles must NOT double-blend at
-//!   tile borders (per-tile clip layer prevents that).
-//! - `p7prime_05_image_cache_persists_across_frames` — same
-//!   `ImageKey` re-handed across frames keeps the same
-//!   `peniko::Blob::id()`, so vello uploads the texture once.
-//! - `p7prime_06_image_cache_evicts_on_key_drop` — a key that
-//!   disappears from `scene.image_sources` is evicted from the
-//!   rasterizer's image cache.
 #![cfg(feature = "classic-vello")]
 
 use netrender::{ImageData, Scene, TileCache, boot, vello_tile_rasterizer::VelloTileRasterizer};
@@ -79,9 +55,6 @@ fn assert_within_tol(actual: [u8; 4], expected: [u8; 4], tol: u8, where_: &str) 
     );
 }
 
-/// Full-canvas opaque red rect rendered through the tile cache.
-/// First frame marks all 4 tiles dirty. Output is byte-exact red
-/// over the entire viewport.
 #[test]
 fn p7prime_01_first_frame_all_tiles_dirty() {
     let handles = boot().expect("wgpu boot");
@@ -114,7 +87,6 @@ fn p7prime_01_first_frame_all_tiles_dirty() {
         .expect("WgpuDevice::with_external");
     let bytes = wgpu_device.read_rgba8_texture(&target, VIEWPORT, VIEWPORT);
 
-    // Sample one interior pixel per tile + one corner.
     for &(x, y) in &[(16, 16), (96, 16), (16, 96), (96, 96), (64, 64)] {
         assert_within_tol(
             read_pixel(&bytes, x, y),
@@ -125,8 +97,6 @@ fn p7prime_01_first_frame_all_tiles_dirty() {
     }
 }
 
-/// Re-render the same scene: zero tiles should be dirty, and the
-/// output bytes must match the prior frame exactly.
 #[test]
 fn p7prime_02_unchanged_scene_no_dirty() {
     let handles = boot().expect("wgpu boot");
@@ -169,8 +139,6 @@ fn p7prime_02_unchanged_scene_no_dirty() {
     );
 }
 
-/// Modify only the top-left rect's color: only its tile should be
-/// dirty on the second render.
 #[test]
 fn p7prime_03_localized_change() {
     let handles = boot().expect("wgpu boot");
@@ -178,26 +146,22 @@ fn p7prime_03_localized_change() {
         VelloTileRasterizer::new(handles.clone()).expect("VelloTileRasterizer::new");
     let mut tc = TileCache::new(TILE_SIZE);
 
-    // Four small rects, one per tile, no overlap.
     fn build_scene(top_left_color: [f32; 4]) -> Scene {
         let mut s = Scene::new(VIEWPORT, VIEWPORT);
-        s.push_rect(8.0, 8.0, 56.0, 56.0, top_left_color); // top-left tile
+        s.push_rect(8.0, 8.0, 56.0, 56.0, top_left_color);
         s.push_rect(72.0, 8.0, 120.0, 56.0, [0.0, 1.0, 0.0, 1.0]);
         s.push_rect(8.0, 72.0, 56.0, 120.0, [0.0, 0.0, 1.0, 1.0]);
         s.push_rect(72.0, 72.0, 120.0, 120.0, [1.0, 1.0, 0.0, 1.0]);
         s
     }
 
-    let scene_a = build_scene([1.0, 0.0, 0.0, 1.0]); // red
+    let scene_a = build_scene([1.0, 0.0, 0.0, 1.0]);
     let (_t1, v1) = make_target(&handles.device);
     rasterizer
         .render(&scene_a, &mut tc, &v1, TRANSPARENT)
         .expect("render 1");
     assert_eq!(rasterizer.last_dirty_count(), 4);
 
-    // Now change ONLY the top-left rect to magenta. The other three
-    // tiles' dependency hashes are unchanged, so the tile cache
-    // marks only one tile dirty.
     let scene_b = build_scene([1.0, 0.0, 1.0, 1.0]);
     let (_t2, v2) = make_target(&handles.device);
     rasterizer
@@ -210,10 +174,6 @@ fn p7prime_03_localized_change() {
     );
 }
 
-/// A half-alpha red rect spanning multiple tiles must not be
-/// double-blended at the tile boundary. With straight-alpha storage
-/// the rect should produce uniform `(255, 0, 0, 128)` everywhere it
-/// covers, including pixels right next to the tile boundary.
 #[test]
 fn p7prime_04_spanning_primitive_no_double_render() {
     let handles = boot().expect("wgpu boot");
@@ -222,8 +182,6 @@ fn p7prime_04_spanning_primitive_no_double_render() {
     let mut tc = TileCache::new(TILE_SIZE);
 
     let mut scene = Scene::new(VIEWPORT, VIEWPORT);
-    // Premultiplied half-alpha red is (0.5, 0, 0, 0.5). With straight-
-    // alpha storage (per p1prime_02), output bytes are (255, 0, 0, 128).
     scene.push_rect(
         0.0,
         0.0,
@@ -241,11 +199,6 @@ fn p7prime_04_spanning_primitive_no_double_render() {
         .expect("WgpuDevice::with_external");
     let bytes = wgpu_device.read_rgba8_texture(&target, VIEWPORT, VIEWPORT);
 
-    // Sample on either side of the tile boundary at x = 64 and the
-    // boundary itself. If the rect were double-rendered in
-    // overlapping tiles, the border-adjacent pixels would have
-    // different alpha than the interior. Per-tile clip layers
-    // prevent that.
     for &(x, y) in &[
         (32, 32),
         (63, 32),
@@ -264,7 +217,6 @@ fn p7prime_04_spanning_primitive_no_double_render() {
     }
 }
 
-/// Build a 2×2 RGBA8 image with one red pixel for cache tests.
 fn one_pixel_image() -> ImageData {
     ImageData::from_bytes(
         2,
@@ -277,11 +229,6 @@ fn one_pixel_image() -> ImageData {
 
 const TEST_IMG_KEY: u64 = 0xa11ce;
 
-/// Render a scene carrying the same `ImageKey` across three frames
-/// (same `Scene` re-rendered, plus a fresh `Scene` re-handing the
-/// same key) and assert the cached `peniko::Blob::id()` is stable.
-/// Stable id means vello reuses its atlas slot — the upload happens
-/// once, not three times.
 #[test]
 fn p7prime_05_image_cache_persists_across_frames() {
     let handles = boot().expect("wgpu boot");
@@ -289,8 +236,6 @@ fn p7prime_05_image_cache_persists_across_frames() {
         VelloTileRasterizer::new(handles.clone()).expect("VelloTileRasterizer::new");
     let mut tc = TileCache::new(TILE_SIZE);
 
-    // One shared source: the cache keeps an entry while the blob is the same
-    // (a freshly allocated blob under the key is a replacement).
     let source = one_pixel_image();
     let mut scene = Scene::new(VIEWPORT, VIEWPORT);
     scene.image_sources.insert(TEST_IMG_KEY, source.clone());
@@ -307,8 +252,6 @@ fn p7prime_05_image_cache_persists_across_frames() {
     let first_pixels = reader.read_rgba8_texture(&t1, VIEWPORT, VIEWPORT);
     assert_eq!(read_pixel(&first_pixels, 32, 32), [255, 0, 0, 255]);
 
-    // Frame 2: same Scene reference, no dirty tiles. Cache must
-    // hold the same Blob (id stable).
     let (t2, v2) = make_target(&handles.device);
     rasterizer
         .render(&scene, &mut tc, &v2, TRANSPARENT)
@@ -323,9 +266,6 @@ fn p7prime_05_image_cache_persists_across_frames() {
         first_pixels
     );
 
-    // Frame 3: brand-new Scene instance with the same ImageKey
-    // (consumer pattern: rebuild Scene each frame). Cache survives
-    // the Scene swap because it lives on the rasterizer.
     let mut scene_b = Scene::new(VIEWPORT, VIEWPORT);
     scene_b.image_sources.insert(TEST_IMG_KEY, source.clone());
     scene_b.push_image(20.0, 20.0, 60.0, 60.0, TEST_IMG_KEY, source);
@@ -343,9 +283,6 @@ fn p7prime_05_image_cache_persists_across_frames() {
     assert_eq!(read_pixel(&moved_pixels, 17, 17), [0, 0, 0, 0]);
 }
 
-/// A key dropped from `scene.image_sources` (e.g., consumer rebuilt
-/// the scene without it) must be evicted from the rasterizer's
-/// cache so the Arc backing the bytes can be released.
 #[test]
 fn p7prime_06_image_cache_evicts_on_key_drop() {
     let handles = boot().expect("wgpu boot");
@@ -353,8 +290,6 @@ fn p7prime_06_image_cache_evicts_on_key_drop() {
         VelloTileRasterizer::new(handles.clone()).expect("VelloTileRasterizer::new");
     let mut tc = TileCache::new(TILE_SIZE);
 
-    // One shared source: the cache keeps an entry while the blob is the same
-    // (a freshly allocated blob under the key is a replacement).
     let source = one_pixel_image();
     let mut scene = Scene::new(VIEWPORT, VIEWPORT);
     scene.image_sources.insert(TEST_IMG_KEY, source.clone());
@@ -376,8 +311,6 @@ fn p7prime_06_image_cache_evicts_on_key_drop() {
     );
 }
 
-/// Exercise image and pattern lookup through a real draw, including the
-/// collision where an override must win without replacing the CPU source.
 #[test]
 fn simple_image_lookup_preserves_override_precedence_and_retirement_pixels() {
     use netrender::vello_rasterizer::{
@@ -464,7 +397,6 @@ fn simple_image_lookup_preserves_override_precedence_and_retirement_pixels() {
     assert!(rasterizer.unregister_texture(TEST_IMG_KEY).is_some());
     assert_eq!(draw(&rasterizer.scene_to_vello(&red)), red_pixels);
 
-    // Retire before reusing a key, as required by the existing source contract.
     let empty = Scene::new(VIEWPORT, VIEWPORT);
     assert!(
         draw(&rasterizer.scene_to_vello(&empty))
@@ -476,9 +408,6 @@ fn simple_image_lookup_preserves_override_precedence_and_retirement_pixels() {
     samples(&draw(&rasterizer.scene_to_vello(&green)), [0, 255, 0, 255]);
 }
 
-/// Indexed rebuilds keep nested scopes and painter order while a local child
-/// changes or disappears. Compare a retained four-tile frame with a freshly
-/// lowered single-tile frame, including both sides of each tile seam.
 #[test]
 fn nested_scope_local_rebuild_matches_fresh_single_tile_pixels() {
     use netrender::scene::{SceneClip, SceneLayer};
@@ -507,7 +436,6 @@ fn nested_scope_local_rebuild_matches_fresh_single_tile_pixels() {
         }
         scene.pop_layer();
         scene.pop_layer();
-        // An opaque sibling after the scopes must remain after them.
         scene.push_rect(60.0, 60.0, 68.0, 68.0, [1.0, 0.0, 1.0, 1.0]);
 
         let (target, view) = make_target(&handles.device);

@@ -1,29 +1,3 @@
-// Copyright 2026 Mark Alan Boykin
-// This Source Code Form is subject to the terms of the Mozilla Public
-// License, v. 2.0. If a copy of the MPL was not distributed with this
-// file, You can obtain one at https://mozilla.org/MPL/2.0/.
-// SPDX-License-Identifier: MPL-2.0
-
-//! Phase 3 golden harness — transforms + axis-aligned clip
-//! (vello-backed since the batched-path cleanup).
-//!
-//! Receipt: scene with one transform chain (translate + rotate + scale)
-//! + one axis-aligned clip rectangle pixel-matches reference.
-//!
-//! Each test: build Scene → Renderer::render_vello → readback →
-//! pixel-diff against oracle PNG.
-//!
-//! Golden capture: set env var `NETRENDER_REGEN=1` to write PNGs
-//! instead of comparing them. On the initial run (no oracle PNG),
-//! the PNG is written automatically.
-//!
-//! Rotated scenes use Metal-specific goldens because Vello's edge
-//! quantization is stable on Metal but differs from the original capture.
-//!
-//! Tolerance: 2/255 per channel. Axis-aligned opaque cases match
-//! the original (batched-path-captured) oracle byte-exactly. Rotated
-//! and scaled cases were re-captured against the vello path during
-//! the cleanup commit.
 #![cfg(feature = "classic-vello")]
 
 use std::f32::consts::PI;
@@ -33,8 +7,6 @@ use netrender::{ColorLoad, NetrenderOptions, Scene, Transform, boot, create_netr
 
 const DIM: u32 = 256;
 const TILE_SIZE: u32 = 64;
-
-// ── PNG helpers (duplicated from p2; shared test-util is Phase 4) ──
 
 fn oracle_dir() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -83,8 +55,6 @@ fn oracle_path(name: &str, backend: wgpu::Backend) -> PathBuf {
     oracle_dir().join(format!("{name}{backend_suffix}.png"))
 }
 
-// ── Core test runner ───────────────────────────────────────────────
-
 fn run_scene_golden(name: &str, scene: Scene) {
     let [vw, vh] = [scene.viewport_width, scene.viewport_height];
 
@@ -101,11 +71,6 @@ fn run_scene_golden(name: &str, scene: Scene) {
     )
     .expect("create_netrender_instance");
 
-    // Vello renders to Rgba8Unorm storage with an Rgba8UnormSrgb
-    // view-format slot. Storage holds sRGB-encoded values; downstream
-    // sampling through the Rgba8UnormSrgb view would hardware-decode
-    // to linear. For oracle comparison we read back the raw bytes
-    // (which match what the old Rgba8UnormSrgb framebuffer wrote).
     let target_tex = device.create_texture(&wgpu::TextureDescriptor {
         label: Some(name),
         size: wgpu::Extent3d {
@@ -147,15 +112,10 @@ fn run_scene_golden(name: &str, scene: Scene) {
         "{name}: readback length mismatch"
     );
 
-    // Tolerance: ±2/255 per channel. Axis-aligned opaque cases hit
-    // byte-exact; rotation/scale will use the small tolerance to
-    // absorb AA-algorithm differences from the original capture.
     const TOL: u8 = 2;
     let mut over_tol = 0usize;
     let mut max_diff: u8 = 0;
     for (actual, expected) in actual.chunks_exact(4).zip(oracle.chunks_exact(4)) {
-        // A straight-alpha pixel with zero coverage has no visible RGB.
-        // A coverage change still compares all channels at the same tolerance.
         if actual[3] == 0 && expected[3] == 0 {
             continue;
         }
@@ -172,44 +132,31 @@ fn run_scene_golden(name: &str, scene: Scene) {
     );
 }
 
-// ── Phase 2 regression — identity transform / no clip ─────────────
-
 #[test]
 fn p3_00_p2_regression_solid_red() {
-    // Same scene as p2_01_solid_red; Phase 3 shader must produce
-    // identical output (identity transform, NO_CLIP).
     let mut scene = Scene::new(DIM, DIM);
     scene.push_rect(0.0, 0.0, 256.0, 256.0, [1.0, 0.0, 0.0, 1.0]);
     run_scene_golden("p3_00_p2_regression_solid_red", scene);
 }
 
-// ── Translate ──────────────────────────────────────────────────────
-
 #[test]
 fn p3_01_translate_offset() {
-    // 64×64 red rect translated to (96, 96); black background.
     let mut scene = Scene::new(DIM, DIM);
     let tid = scene.push_transform(Transform::translate_2d(96.0, 96.0));
     scene.push_rect_transformed(0.0, 0.0, 64.0, 64.0, [1.0, 0.0, 0.0, 1.0], tid);
     run_scene_golden("p3_01_translate_offset", scene);
 }
 
-// ── Scale ──────────────────────────────────────────────────────────
-
 #[test]
 fn p3_02_scale_up() {
-    // Unit rect scaled to 128×128; black background.
     let mut scene = Scene::new(DIM, DIM);
     let tid = scene.push_transform(Transform::scale_2d(128.0, 128.0));
     scene.push_rect_transformed(0.0, 0.0, 1.0, 1.0, [0.0, 1.0, 0.0, 1.0], tid);
     run_scene_golden("p3_02_scale_up", scene);
 }
 
-// ── Axis-aligned clip ──────────────────────────────────────────────
-
 #[test]
 fn p3_03_clip_center() {
-    // Full-screen red rect clipped to the center 128×128 region.
     let mut scene = Scene::new(DIM, DIM);
     scene.push_rect_clipped(
         0.0,
@@ -217,21 +164,17 @@ fn p3_03_clip_center() {
         256.0,
         256.0,
         [1.0, 0.0, 0.0, 1.0],
-        0, // identity
+        0,
         [64.0, 64.0, 192.0, 192.0],
     );
     run_scene_golden("p3_03_clip_center", scene);
 }
 
-// ── Rotation ──────────────────────────────────────────────────────
-
 #[test]
 fn p3_04_rotate_45_diamond() {
-    // 90×90 white rect centered at origin, rotated 45°, then translated
-    // to the viewport center — produces a diamond silhouette.
     let mut scene = Scene::new(DIM, DIM);
     let tid = scene.push_transform(
-        Transform::translate_2d(-45.0, -45.0) // center rect at origin
+        Transform::translate_2d(-45.0, -45.0)
             .then(&Transform::rotate_2d(PI / 4.0))
             .then(&Transform::translate_2d(128.0, 128.0)),
     );
@@ -239,37 +182,28 @@ fn p3_04_rotate_45_diamond() {
     run_scene_golden("p3_04_rotate_45_diamond", scene);
 }
 
-// ── Transform chain: translate + rotate + scale ────────────────────
-// This test is the Phase 3 receipt.
-
 #[test]
 fn p3_05_chain_trs() {
-    // Receipt: one scene with translate + rotate + scale chained.
-    // Build a 1×1 white rect, scale 64×, rotate 30°, translate to (128,96).
-    // Then clip to a 160×160 window centered at (128,128).
     let mut scene = Scene::new(DIM, DIM);
     let tid = scene.push_transform(
-        Transform::scale_2d(64.0, 64.0) // scale first (inner)
-            .then(&Transform::rotate_2d(PI / 6.0)) // then rotate 30°
-            .then(&Transform::translate_2d(128.0, 96.0)), // then translate (outer)
+        Transform::scale_2d(64.0, 64.0)
+            .then(&Transform::rotate_2d(PI / 6.0))
+            .then(&Transform::translate_2d(128.0, 96.0)),
     );
     scene.push_rect_clipped(
         0.0,
         0.0,
         1.0,
         1.0,
-        [1.0, 1.0, 0.0, 1.0], // yellow
+        [1.0, 1.0, 0.0, 1.0],
         tid,
         [48.0, 48.0, 208.0, 208.0],
     );
     run_scene_golden("p3_05_chain_trs", scene);
 }
 
-// ── Two-layer scene: untransformed + transformed ───────────────────
-
 #[test]
 fn p3_06_two_layers() {
-    // Blue background (identity), red 64×64 translated rect on top.
     let mut scene = Scene::new(DIM, DIM);
     scene.push_rect(0.0, 0.0, 256.0, 256.0, [0.0, 0.0, 1.0, 1.0]);
     let tid = scene.push_transform(Transform::translate_2d(96.0, 96.0));

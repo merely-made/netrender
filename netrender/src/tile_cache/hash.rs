@@ -1,25 +1,3 @@
-// Copyright 2026 Mark Alan Boykin
-// This Source Code Form is subject to the terms of the Mozilla Public
-// License, v. 2.0. If a copy of the MPL was not distributed with this
-// file, You can obtain one at https://mozilla.org/MPL/2.0/.
-// SPDX-License-Identifier: MPL-2.0
-
-//! Per-primitive dependency hashing for the picture cache (see [`super`]).
-//!
-//! This module answers "what bytes identify this one op". Deciding which
-//! ops a given tile depends on is [`super::index`]'s job.
-//!
-//! Roadmap E3 split those two concerns apart. They used to be one
-//! function, [`hash_tile_deps_reference`], which walked the whole op list
-//! once per tile and recomputed every op's world AABB and field hash for
-//! each one. That is O(tiles x ops) with an expensive constant, since
-//! both `world_aabb_glyph_run` and `hash_glyph_run` walk every glyph in a
-//! run, and the shape equivalents walk every path segment. Measured at
-//! ~87% of a 4096-square frame.
-//!
-//! The reference implementation is retained under `cfg(test)` purely so
-//! the fast path can be differential-tested against it.
-
 use std::collections::hash_map::DefaultHasher;
 use std::hash::Hasher;
 
@@ -28,8 +6,6 @@ use crate::scene::{
     SceneStroke,
 };
 
-// Only the retained reference implementation walks the scene or derives
-// world AABBs; the field hashers below take an op and write its bytes.
 #[cfg(test)]
 use crate::scene::{Scene, SceneOp};
 #[cfg(test)]
@@ -38,32 +14,13 @@ use super::{
     world_aabb_rect, world_aabb_shape, world_aabb_stroke,
 };
 
-/// Hash the dependency state of every primitive intersecting `tile_rect`,
-/// in painter order. Empty tiles get a deterministic empty-hasher value;
-/// two empty tiles hash identically, so they're never spuriously dirty.
-///
-/// **Reference implementation, superseded by [`super::index`].** Kept
-/// only as the oracle for the differential test in that module: the fast
-/// path must produce the same *dirty set* as this, for every scene pair.
-/// The hash values themselves differ (the fast path mixes per-op digests
-/// rather than streaming fields inline), which is why the test compares
-/// partitions rather than hashes.
 #[cfg(test)]
 pub(super) fn hash_tile_deps_reference(scene: &Scene, tile_rect: [f32; 4]) -> u64 {
     let mut hasher = DefaultHasher::new();
 
-    // Phase 12a' scene-level alpha + blend mode are global — every
-    // tile's hash includes them so a change invalidates everything
-    // (which is correct: the alpha/blend wrap affects every pixel
-    // of the master scene composite).
     hasher.write_u32(scene.root_alpha.to_bits());
     hasher.write_u8(scene.root_blend_mode as u8);
 
-    // Walk ops in painter order; hash anything whose AABB intersects
-    // the tile. The ordering is consumer push order, so within-tile
-    // hash bytes change if a primitive is reordered relative to its
-    // siblings (which is correct: reordering changes the rendered
-    // result).
     for op in &scene.ops {
         match op {
             SceneOp::Rect(rect) => {
@@ -129,19 +86,8 @@ pub(super) fn hash_tile_deps_reference(scene: &Scene, tile_rect: [f32; 4]) -> u6
                     }
                 }
             }
-            // Layer push/pop ops are global to a tile's content
-            // structure: the layer's visual effect modifies every
-            // inner op's pixels. Hash the layer fields for every
-            // tile so changes invalidate all affected tiles.
-            // (Conservative — could be tightened by walking the
-            // layer's clip-AABB later if profiles surface it.)
             SceneOp::PushLayer(layer) => hash_push_layer(&mut hasher, layer),
             SceneOp::PopLayer => hasher.write_u8(0xFF),
-            // Roadmap E4 — fragment-bearing scenes bypass the tile
-            // cache, so this arm exists for the defensive case only.
-            // Mirror `index.rs`: applies to every tile, hashing
-            // identity + placement id + placement matrix, so the
-            // differential tests stay in dirty-set agreement.
             SceneOp::Fragment(f) => {
                 hasher.write_u64(f.id);
                 hasher.write_u32(f.transform_id);
@@ -155,17 +101,6 @@ pub(super) fn hash_tile_deps_reference(scene: &Scene, tile_rect: [f32; 4]) -> u6
     hasher.finish()
 }
 
-/// Hash a primitive's world-space AABB into the tile dependency hash.
-///
-/// The per-primitive `hash_*` functions hash `transform_id` (the *index* into
-/// `scene.transforms`), not the transform's matrix values. When a primitive
-/// moves under a stable id — e.g. a dragged element re-emitted in the same scene
-/// position each frame, so it keeps the same transform index while its translate
-/// changes — its local hash is unchanged, so a tile that still contains it is not
-/// marked dirty and keeps a stale cached render (the moved primitive ghosts at
-/// its old position). Folding the world AABB (which `world_aabb_*` derives by
-/// applying the transform) into the hash makes any positional change invalidate
-/// the tiles the primitive occupies.
 pub(super) fn hash_aabb(h: &mut DefaultHasher, aabb: [f32; 4]) {
     for v in aabb {
         h.write_u32(v.to_bits());
@@ -208,8 +143,6 @@ pub(super) fn hash_image(h: &mut DefaultHasher, i: &SceneImage) {
     for c in i.clip_corner_radii {
         h.write_u32(c.to_bits());
     }
-    // Sampling state changes the rendered pixels; both flags must
-    // dirty the tile.
     h.write_u8(i.clamp_to_uv as u8);
     h.write_u8(i.nearest as u8);
 }
@@ -234,8 +167,6 @@ pub(super) fn hash_glyph_run(h: &mut DefaultHasher, r: &SceneGlyphRun) {
     for c in r.clip_corner_radii {
         h.write_u32(c.to_bits());
     }
-    // Roadmap C4 — variable-font axis values change the rendered
-    // glyph shape; include in the tile hash.
     h.write_usize(r.font_axis_values.len());
     for (tag, value) in &r.font_axis_values {
         h.write(tag);
@@ -362,8 +293,6 @@ pub(super) fn hash_stroke(h: &mut DefaultHasher, s: &SceneStroke) {
     for c in s.clip_corner_radii {
         h.write_u32(c.to_bits());
     }
-    // Roadmap C1 — cap / join / dash are part of the stroke's
-    // visible geometry; changing them must invalidate the tile.
     h.write_u8(s.cap as u8);
     h.write_u8(s.join as u8);
     h.write_usize(s.dash_pattern.len());
@@ -382,7 +311,6 @@ pub(super) fn hash_gradient(h: &mut DefaultHasher, g: &SceneGradient) {
     for f in g.params {
         h.write_u32(f.to_bits());
     }
-    // Stops contribute their offset + color in painter order.
     h.write_usize(g.stops.len());
     for stop in &g.stops {
         h.write_u32(stop.offset.to_bits());
@@ -399,8 +327,6 @@ pub(super) fn hash_gradient(h: &mut DefaultHasher, g: &SceneGradient) {
     }
 }
 
-/// Hash a single filter function (discriminant + its `f32` amount) into the
-/// layer key, so a filter change invalidates the cached tile.
 fn hash_scene_filter(h: &mut DefaultHasher, f: crate::scene::SceneFilter) {
     use crate::scene::SceneFilter as F;
     let (tag, v) = match f {
@@ -422,12 +348,8 @@ pub(super) fn hash_push_layer(h: &mut DefaultHasher, layer: &crate::scene::Scene
     use crate::scene::SceneClip;
     h.write_u32(layer.alpha.to_bits());
     h.write_u8(layer.blend_mode as u8);
-    // Roadmap C3 — compose mode is part of the layer's visible
-    // identity (SrcOver vs DestIn changes everything).
     h.write_u8(layer.compose as u8);
     h.write_u32(layer.transform_id);
-    // Roadmap D1 — backdrop_filter changes what the layer paints
-    // over (pre-rendered blurred prefix); include in the hash.
     match layer.backdrop_filter {
         None => h.write_u8(0),
         Some(f) => {
@@ -435,7 +357,6 @@ pub(super) fn hash_push_layer(h: &mut DefaultHasher, layer: &crate::scene::Scene
             hash_scene_filter(h, f);
         }
     }
-    // CSS `filter` chain on the layer's own output — part of its visible identity.
     h.write_usize(layer.filters.len());
     for f in &layer.filters {
         hash_scene_filter(h, *f);

@@ -1,8 +1,3 @@
-// Copyright 2026 Mark Alan Boykin
-// SPDX-License-Identifier: MPL-2.0
-
-//! Direct WebGL2 execution of the shared admitted sparse scene.
-//! Image handles are created here on this context; callers supply CPU sources.
 use super::*;
 use super::images::FramePlan;
 use vello_hybrid::{
@@ -31,7 +26,6 @@ pub enum WebGlSessionError {
         actual: u64,
     },
     InvalidGeneration,
-    /// This session accepts owned CPU source data, never a foreign GPU handle.
     ExternalTextureImportUnsupported,
 }
 impl std::fmt::Display for WebGlSessionError {
@@ -49,7 +43,6 @@ fn provider(error: impl std::fmt::Display) -> WebGlSessionError {
     WebGlSessionError::Provider(error.to_string())
 }
 
-/// A new texture is temporary until its upload is verified.
 struct PendingTexture<'a> {
     gl: &'a Gl,
     texture: Option<WebGlTexture>,
@@ -69,7 +62,6 @@ pub struct WebGlSessionInit {
     generation: u64,
 }
 impl WebGlSessionInit {
-    /// Poll once per animation turn; shader compilation can continue between calls.
     pub fn try_finish(&mut self) -> Result<Option<WebGlSession>, WebGlSessionError> {
         let Some(init) = self.init.take() else {
             return Ok(None);
@@ -208,8 +200,6 @@ impl WebGlSession {
             }
         });
     }
-    /// Full resource/parameter admission without target mutation. Hosts can use
-    /// it before changing canvas dimensions; render repeats the same checks.
     pub fn validate_scene(&self, scene: &Scene, generation: u64) -> Result<(), WebGlSessionError> {
         self.check_generation(generation)?;
         self.validate_target_extent(scene.viewport_width, scene.viewport_height)?;
@@ -273,9 +263,6 @@ impl WebGlSession {
         self.check_target(scene.viewport_width, scene.viewport_height)?;
         self.prepare(scene, generation, clear)?.present()
     }
-    /// Complete admission, outline/curve recording and owned image upload.
-    /// The returned borrow prevents changing this session before presentation.
-    /// Hosts may resize their canvas only after this returns successfully.
     pub fn prepare(
         &mut self,
         scene: &Scene,
@@ -294,7 +281,6 @@ impl WebGlSession {
             .into());
         }
         self.validate_target_extent(scene.viewport_width, scene.viewport_height)?;
-        // Late unsupported operations fail here, before CPU/GPU cache mutation.
         let plan = self.state.plan(scene, VelloBackend::WebGl2)?;
         self.admit_image_uploads(&plan)?;
         let text_plan = self.text.plan(scene)?;
@@ -310,8 +296,6 @@ impl WebGlSession {
             .iter()
             .map(|(index, key)| {
                 (*index, {
-                    // Bilinear image draws include the duplicated edge texels.
-                    // Nearest draws and repeating patterns keep the source extent.
                     let region =
                         if matches!(&scene.ops[*index], SceneOp::Image(image) if !image.nearest) {
                             TextureRegion::Full
@@ -415,7 +399,6 @@ impl WebGlSession {
         })
     }
 }
-/// An admitted recording tied to the session that owns every GL handle.
 pub struct WebGlPreparedFrame<'a> {
     session: &'a mut WebGlSession,
     packet: vello_hybrid::Scene,
@@ -454,8 +437,6 @@ impl Drop for WebGlSession {
     }
 }
 
-// Upload a duplicated final row/column. The CPU cache and paint transform
-// remain in the original source domain; only GPU residency includes padding.
 fn padded_bytes(key: VariantKey) -> Option<usize> {
     (usize::from(key.width()) + 1)
         .checked_mul(usize::from(key.height()) + 1)?

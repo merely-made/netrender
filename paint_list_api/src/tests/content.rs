@@ -103,7 +103,6 @@ fn paint_content_ignores_only_publication_generation() {
     other.commands.pop();
     assert!(!base.same_content(&other));
 
-    // An unchanged generation does not assert content equality for this API.
     changed(&base, "engine", |v| v.engine = EngineId::INKER);
     changed(&base, "viewport width", |v| v.viewport.width += 1);
     changed(&base, "viewport height", |v| v.viewport.height += 1);

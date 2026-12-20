@@ -1,15 +1,3 @@
-// Copyright 2026 Mark Alan Boykin
-// This Source Code Form is subject to the terms of the Mozilla Public
-// License, v. 2.0. If a copy of the MPL was not distributed with this
-// file, You can obtain one at https://mozilla.org/MPL/2.0/.
-// SPDX-License-Identifier: MPL-2.0
-
-//! Element `filter` color-matrix receipt.
-//!
-//! This is intentionally a Scene-level receipt: a layer carrying a non-blur
-//! CSS filter must travel through the renderer's element-filter preprocessing
-//! and produce observable pixels, rather than only exercising the graph helper
-//! in isolation.
 #![cfg(feature = "classic-vello")]
 
 use netrender::scene::{Scene, SceneFilter, SceneLayer};
@@ -47,9 +35,6 @@ fn pixel(bytes: &[u8], x: u32, y: u32) -> [u8; 4] {
     [bytes[i], bytes[i + 1], bytes[i + 2], bytes[i + 3]]
 }
 
-/// `Invert(1)` is a per-pixel color-matrix filter. A red layer therefore
-/// becomes cyan, proving that the Scene layer path invokes the migrated
-/// single-pass color-matrix graph and composites its output.
 #[test]
 fn pd2_element_filter_color_matrix_changes_scene_pixels() {
     let handles = boot().expect("wgpu boot");

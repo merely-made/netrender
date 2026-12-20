@@ -1,8 +1,3 @@
-// Copyright 2026 Mark Alan Boykin
-// SPDX-License-Identifier: MPL-2.0
-
-//! Split only a non-affine frame. Runs retain their original operation
-//! index for image admission, glyph plans, and ordering inside parent layers.
 use crate::scene::*;
 use crate::tile_cache::{world_aabb_glyph_run, world_aabb_shape};
 use std::ops::Range;
@@ -42,7 +37,6 @@ fn bounds(op: &SceneOp, local: &Scene) -> Option<Bounds> {
         SceneOp::GlyphRun(v) => {
             let mut rect = world_aabb_glyph_run(v, local)?;
             if !rect.iter().all(|p| p.is_finite()) {
-                // Color fonts and bitmap strikes have no outline bounds.
                 rect = v
                     .glyphs
                     .iter()
@@ -224,8 +218,6 @@ impl Surface {
         ];
         let [x, y, r, b] = t.projected_bounds(rect, view)?;
         let [x0, y0, x1, y1] = [x.floor(), y.floor(), r.ceil(), b.ceil()];
-        // Do not allocate a million-pixel texture for a tall scroll frame.
-        // Bound the visible portion in source space before adding filter taps.
         let [l, top, right, bottom] = expand(inverse.projected_bounds(view, rect)?, 1.);
         let (l, top) = (l.floor(), top.floor());
         let (w, h) = (right.ceil() - l, bottom.ceil() - top);

@@ -1,12 +1,3 @@
-// Copyright 2026 Mark Alan Boykin
-// This Source Code Form is subject to the terms of the Mozilla Public
-// License, v. 2.0. If a copy of the MPL was not distributed with this
-// file, You can obtain one at https://mozilla.org/MPL/2.0/.
-// SPDX-License-Identifier: MPL-2.0
-
-//! Lowering a batch onto either sparse renderer: both record the same items
-//! the same way, so the CPU surface stays the reference for the GPU one.
-
 use super::{
     SurfaceBatch, SurfaceDraw, SurfaceFilter, SurfaceItem, SurfaceLayer, SurfacePaint,
     SurfacePixmap, SurfaceShape, reads_backdrop, splits_batch,
@@ -19,7 +10,6 @@ use vello_sparse_common::{
     peniko::{BlendMode, Compose, Extend, Fill, ImageQuality, ImageSampler, Mix},
 };
 
-/// The recording calls a sparse renderer's scene or context offers.
 pub(super) trait Recorder {
     fn reset(&mut self);
     fn set_transform(&mut self, transform: Affine);
@@ -42,14 +32,10 @@ pub(super) trait Recorder {
     fn failed(&self) -> bool;
     fn size(&self) -> (u16, u16);
     fn filtered(&self, source: &Arc<super::graph::FilteredSource>) -> ImageSource;
-    /// How this renderer samples an image paint's pixels.
     fn image_source(&mut self, pixels: &Arc<SurfacePixmap>) -> ImageSource;
-    /// The retained pixels as an image, when this recording has them.
     fn backdrop(&mut self) -> Option<ImageSource>;
 }
 
-/// Record and flush everything not skipped. With `backdrop`, the retained
-/// pixels go in first and root-level layers that read them nest under copies.
 pub(super) fn record(
     rec: &mut impl Recorder,
     items: &[SurfaceItem],
@@ -60,7 +46,6 @@ pub(super) fn record(
     if backdrop {
         draw_backdrop(rec);
     }
-    // Context layers each surface layer pushed, so its pop matches.
     let mut pops: Vec<usize> = Vec::new();
     for (item, _) in items.iter().zip(skip).filter(|(_, skip)| !**skip) {
         match item {
@@ -75,9 +60,6 @@ pub(super) fn record(
     rec.flush();
 }
 
-/// Find each draw or layer that cannot be flattened, replaying it inside
-/// its enclosing layers (a filter layer flattens in a padded viewport).
-/// A refused layer takes its contents with it. One pass, in order.
 pub(super) fn probe(
     rec: &mut impl Recorder,
     items: &[SurfaceItem],
@@ -122,8 +104,6 @@ fn refuses(rec: &mut impl Recorder, stack: &[&SurfaceLayer], item: &SurfaceItem)
     rec.failed()
 }
 
-/// The index of the item that closes `index`: itself for a draw, the
-/// matching pop for a layer.
 fn subtree_end(items: &[SurfaceItem], index: usize) -> usize {
     if !matches!(items[index], SurfaceItem::PushLayer(_)) {
         return index;
@@ -199,8 +179,6 @@ fn draw_item(rec: &mut impl Recorder, draw: &SurfaceDraw) {
     }
 }
 
-/// Push one surface layer and return how many recorder layers that took.
-/// `root` marks a root-level layer of a recording that has the retained pixels.
 fn push_layer(rec: &mut impl Recorder, layer: &SurfaceLayer, root: bool) -> usize {
     let (inner, outer) = match layer.clips.split_last() {
         Some((inner, outer)) => (Some(inner), outer),
@@ -211,8 +189,6 @@ fn push_layer(rec: &mut impl Recorder, layer: &SurfaceLayer, root: bool) -> usiz
         rec.set_transform(layer.transform);
         rec.set_fill_rule(clip.rule);
         if nested {
-            // Start from the retained pixels and replace within this clip,
-            // so the inner mode composites against them.
             let copy = BlendMode::new(Mix::Normal, Compose::Copy);
             rec.push_layer(Some(&clip.path), Some(copy), None, None);
             draw_backdrop(rec);
@@ -263,8 +239,6 @@ fn pop_layers(rec: &mut impl Recorder, count: usize) {
     }
 }
 
-/// The batch split before each root-level layer that needs the retained
-/// pixels as they stand after every earlier item.
 pub(super) fn segments(batch: &SurfaceBatch) -> Vec<Range<usize>> {
     let mut depth = 0usize;
     let mut bounds = vec![0];
@@ -306,8 +280,6 @@ fn image(
     }
 }
 
-/// A shadow and its foreground can reference the same isolated source.
-/// Resolve it once, before borrowing the renderer for the enclosing scene.
 pub(super) fn prepare<T>(
     items: &[SurfaceItem],
     mut render: impl FnMut(&super::graph::FilteredSource, usize) -> Result<T, super::SurfaceError>,

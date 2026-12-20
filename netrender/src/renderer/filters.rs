@@ -1,36 +1,9 @@
-// Copyright 2026 Mark Alan Boykin
-// This Source Code Form is subject to the terms of the Mozilla Public
-// License, v. 2.0. If a copy of the MPL was not distributed with this
-// file, You can obtain one at https://mozilla.org/MPL/2.0/.
-// SPDX-License-Identifier: MPL-2.0
-
-//! Free helpers for the renderer: scene-fragment slicing, the blur kernel
-//! planner, backdrop/element-filter scene rewriting helpers, and the CSS
-//! color-matrix table. See [`super`].
-
 use crate::scene::{ImageKey, Scene, SceneOp};
 
-/// Build the ordinary-scene suffix that paints after an external texture.
-///
-/// Scene operation boundaries can fall inside CSS opacity or overflow-clip
-/// layers. A raw suffix would then begin with later content (or a `PopLayer`)
-/// without the open ancestors that give those operations their meaning. Replay
-/// those still-open `PushLayer`s, in outer-to-inner order, before the suffix.
-/// The suffix's original matching pops close them, so the fragment is balanced
-/// without repainting any prefix content. This only balances the tail redraw;
-/// it does not make the external producer itself inherit ancestor clips,
-/// transforms, or opacity.
 pub(super) fn scene_tail_fragment(scene: &Scene, scene_op_boundary: usize) -> Scene {
     scene_segment_fragment(scene, scene_op_boundary, scene.ops.len(), false)
 }
 
-/// Build the balanced fragment for `scene.ops[start..end]`.
-///
-/// Like [`scene_tail_fragment`], layers still open at `start` are replayed
-/// first. Layers still open at `end` are closed with `PopLayer`s so a segment
-/// that stops at an external-texture boundary does not leave groups open.
-/// Compositor surfaces are kept only when `keep_surfaces` is set (the master
-/// head segment); redrawn segments must not re-declare them.
 pub(super) fn scene_segment_fragment(
     scene: &Scene,
     start: usize,
@@ -98,40 +71,18 @@ pub(super) fn make_external_tail_target(
     (texture, view)
 }
 
-/// Pick a (pass count, per-pass step in pixels) for `brush_blur`
-/// such that the cascaded 5-tap binomial kernel approximates a
-/// Gaussian with σ = `blur_radius_px / 2` (the conventional CSS
-/// blur-radius → σ relation).
-///
-/// One binomial 5-tap pass with `step = k` pixels has σ ≈ k.
-/// N cascaded H+V passes accumulate: σ_total = k · √N.
-///
-/// We cap the per-pass step at 2 px so each pass keeps a tight tap
-/// spread (avoids the visible "5-tap quantization" you get when one
-/// pass's step is large relative to the feature size). Larger
-/// blurs absorb the budget by running more passes.
-///
-/// Pass count is capped at `MAX_PASSES` for sanity — at the cap a
-/// blur radius of ~28 px is achievable. Roadmap R5 lifts this cap
-/// for large blurs via [`blur_kernel_plan_with_downscale`], which
-/// picks a downscale level and runs the cascade at the smaller
-/// resolution before upscaling back.
 fn blur_kernel_plan(blur_radius_px: f32) -> (usize, f32) {
     const MAX_STEP_PX: f32 = 2.0;
     const MAX_PASSES: usize = 50;
 
     let target_sigma = (blur_radius_px * 0.5).max(0.5);
     if target_sigma <= MAX_STEP_PX {
-        // One pass suffices; pick step = σ so the kernel covers σ.
         return (1, target_sigma);
     }
     let passes = ((target_sigma / MAX_STEP_PX).powi(2)).ceil().max(1.0) as usize;
     (passes.min(MAX_PASSES), MAX_STEP_PX)
 }
 
-/// Roadmap D1 — does this scene have any layer with a
-/// `backdrop_filter` set? Used by `render_vello` to decide whether
-/// to take the no-backdrop fast path or the multi-pass path.
 pub(super) fn has_backdrop_filter(scene: &Scene) -> bool {
     scene
         .ops
@@ -139,11 +90,6 @@ pub(super) fn has_backdrop_filter(scene: &Scene) -> bool {
         .any(|op| matches!(op, crate::scene::SceneOp::PushLayer(l) if l.backdrop_filter.is_some()))
 }
 
-/// Roadmap D1 — build a "prefix scene" containing every op before
-/// the layer at `cutoff_idx`, with any unclosed `PushLayer` scopes
-/// closed by appending `PopLayer` ops so the prefix is balanced.
-/// Reuses the parent scene's transforms, fonts, and image_sources
-/// (cheap; image data is `peniko::Blob` Arc-shares).
 pub(super) fn build_prefix_scene(scene: &Scene, cutoff_idx: usize) -> Scene {
     use crate::scene::SceneOp;
     let mut prefix = Scene::new(scene.viewport_width, scene.viewport_height);
@@ -153,15 +99,11 @@ pub(super) fn build_prefix_scene(scene: &Scene, cutoff_idx: usize) -> Scene {
     prefix.root_alpha = scene.root_alpha;
     prefix.root_blend_mode = scene.root_blend_mode;
     prefix.ops = scene.ops[..cutoff_idx].to_vec();
-    // Strip any backdrop_filter from prefix layers — D1 first-cut
-    // doesn't recurse into nested filters; later filters processed
-    // independently see the unfiltered prefix.
     for op in &mut prefix.ops {
         if let SceneOp::PushLayer(l) = op {
             l.backdrop_filter = None;
         }
     }
-    // Balance unclosed PushLayer scopes by appending PopLayer ops.
     let mut depth: i32 = 0;
     for op in &prefix.ops {
         match op {
@@ -176,12 +118,9 @@ pub(super) fn build_prefix_scene(scene: &Scene, cutoff_idx: usize) -> Scene {
     prefix
 }
 
-/// Backdrop slots count down below the reserved external-image key region.
 pub(super) const BACKDROP_FILTER_KEY_BASE: ImageKey = crate::EXTERNAL_IMAGE_KEY_BASE - 1;
-/// Element-filter slots count down from the midpoint.
 pub(super) const ELEMENT_FILTER_KEY_BASE: ImageKey = u64::MAX / 2;
 
-/// Whether an input scene already references an image slot.
 pub(super) fn scene_uses_image_key(scene: &Scene, key: ImageKey) -> bool {
     scene.ops.iter().any(|op| match op {
         crate::scene::SceneOp::Image(image) => image.key == key,
@@ -190,7 +129,6 @@ pub(super) fn scene_uses_image_key(scene: &Scene, key: ImageKey) -> bool {
     })
 }
 
-/// True if any layer carries a non-empty CSS `filter` chain (element filter).
 pub(super) fn has_element_filter(scene: &Scene) -> bool {
     use crate::scene::SceneOp;
     scene
@@ -199,14 +137,12 @@ pub(super) fn has_element_filter(scene: &Scene) -> bool {
         .any(|op| matches!(op, SceneOp::PushLayer(l) if !l.filters.is_empty()))
 }
 
-/// Index of the `PopLayer` that matches the `PushLayer` at `push_idx` (depth
-/// counting). `None` if the scene is unbalanced (a consumer bug).
 pub(super) fn matching_pop(ops: &[crate::scene::SceneOp], push_idx: usize) -> Option<usize> {
     use crate::scene::SceneOp;
     let mut depth: i32 = 0;
     for (i, op) in ops.iter().enumerate().skip(push_idx) {
         match op {
-            SceneOp::PushLayer(_) => depth += 1, // counts push_idx itself -> depth 1
+            SceneOp::PushLayer(_) => depth += 1,
             SceneOp::PopLayer => {
                 depth -= 1;
                 if depth == 0 {
@@ -222,22 +158,13 @@ pub(super) fn matching_pop(ops: &[crate::scene::SceneOp], push_idx: usize) -> Op
 mod content;
 pub(super) use content::build_layer_content_scene;
 
-/// Identity color matrix (row-major 4x5; out RGBA = M * [r,g,b,a,1]).
 const FILTER_IDENTITY: [f32; 20] = [
-    1.0, 0.0, 0.0, 0.0, 0.0, //
-    0.0, 1.0, 0.0, 0.0, 0.0, //
-    0.0, 0.0, 1.0, 0.0, 0.0, //
+    1.0, 0.0, 0.0, 0.0, 0.0,
+    0.0, 1.0, 0.0, 0.0, 0.0,
+    0.0, 0.0, 1.0, 0.0, 0.0,
     0.0, 0.0, 0.0, 1.0, 0.0,
 ];
 
-/// CSS Filter Effects L1 shorthand color functions as a 4x5 color matrix
-/// (row-major; out RGBA = M * [r,g,b,a,1]). Operates on **sRGB-encoded**,
-/// **straight** (non-premultiplied) color — the `cs_color_matrix` shader does
-/// the unpremultiply/clamp/re-premultiply around it. `Blur` is a spatial pass
-/// (not a matrix); the caller dispatches it separately, so it maps to identity
-/// here. Coefficients per the spec: saturate/hue-rotate use 0.213/0.715/0.072;
-/// grayscale uses the BT.709 0.2126/0.7152/0.0722; identity amounts are 1.0 for
-/// brightness/contrast/saturate and 0.0 for grayscale/sepia/invert/hue-rotate.
 pub(super) fn scene_filter_to_matrix(f: crate::scene::SceneFilter) -> [f32; 20] {
     use crate::scene::SceneFilter as F;
     match f {
@@ -249,17 +176,17 @@ pub(super) fn scene_filter_to_matrix(f: crate::scene::SceneFilter) -> [f32; 20] 
                 0.7152 - 0.7152 * s,
                 0.0722 - 0.0722 * s,
                 0.0,
-                0.0, //
+                0.0,
                 0.2126 - 0.2126 * s,
                 0.7152 + 0.2848 * s,
                 0.0722 - 0.0722 * s,
                 0.0,
-                0.0, //
+                0.0,
                 0.2126 - 0.2126 * s,
                 0.7152 - 0.7152 * s,
                 0.0722 + 0.9278 * s,
                 0.0,
-                0.0, //
+                0.0,
                 0.0,
                 0.0,
                 0.0,
@@ -274,17 +201,17 @@ pub(super) fn scene_filter_to_matrix(f: crate::scene::SceneFilter) -> [f32; 20] 
                 0.769 - 0.769 * s,
                 0.189 - 0.189 * s,
                 0.0,
-                0.0, //
+                0.0,
                 0.349 - 0.349 * s,
                 0.686 + 0.314 * s,
                 0.168 - 0.168 * s,
                 0.0,
-                0.0, //
+                0.0,
                 0.272 - 0.272 * s,
                 0.534 - 0.534 * s,
                 0.131 + 0.869 * s,
                 0.0,
-                0.0, //
+                0.0,
                 0.0,
                 0.0,
                 0.0,
@@ -299,17 +226,17 @@ pub(super) fn scene_filter_to_matrix(f: crate::scene::SceneFilter) -> [f32; 20] 
                 0.715 - 0.715 * s,
                 0.072 - 0.072 * s,
                 0.0,
-                0.0, //
+                0.0,
                 0.213 - 0.213 * s,
                 0.715 + 0.285 * s,
                 0.072 - 0.072 * s,
                 0.0,
-                0.0, //
+                0.0,
                 0.213 - 0.213 * s,
                 0.715 - 0.715 * s,
                 0.072 + 0.928 * s,
                 0.0,
-                0.0, //
+                0.0,
                 0.0,
                 0.0,
                 0.0,
@@ -325,17 +252,17 @@ pub(super) fn scene_filter_to_matrix(f: crate::scene::SceneFilter) -> [f32; 20] 
                 0.715 - c * 0.715 - n * 0.715,
                 0.072 - c * 0.072 + n * 0.928,
                 0.0,
-                0.0, //
+                0.0,
                 0.213 - c * 0.213 + n * 0.143,
                 0.715 + c * 0.285 + n * 0.140,
                 0.072 - c * 0.072 - n * 0.283,
                 0.0,
-                0.0, //
+                0.0,
                 0.213 - c * 0.213 - n * 0.787,
                 0.715 - c * 0.715 + n * 0.715,
                 0.072 + c * 0.928 + n * 0.072,
                 0.0,
-                0.0, //
+                0.0,
                 0.0,
                 0.0,
                 0.0,
@@ -346,9 +273,9 @@ pub(super) fn scene_filter_to_matrix(f: crate::scene::SceneFilter) -> [f32; 20] 
         F::Brightness(a) => {
             let m = a.max(0.0);
             [
-                m, 0.0, 0.0, 0.0, 0.0, //
-                0.0, m, 0.0, 0.0, 0.0, //
-                0.0, 0.0, m, 0.0, 0.0, //
+                m, 0.0, 0.0, 0.0, 0.0,
+                0.0, m, 0.0, 0.0, 0.0,
+                0.0, 0.0, m, 0.0, 0.0,
                 0.0, 0.0, 0.0, 1.0, 0.0,
             ]
         }
@@ -356,9 +283,9 @@ pub(super) fn scene_filter_to_matrix(f: crate::scene::SceneFilter) -> [f32; 20] 
             let m = a.max(0.0);
             let b = 0.5 * (1.0 - m);
             [
-                m, 0.0, 0.0, 0.0, b, //
-                0.0, m, 0.0, 0.0, b, //
-                0.0, 0.0, m, 0.0, b, //
+                m, 0.0, 0.0, 0.0, b,
+                0.0, m, 0.0, 0.0, b,
+                0.0, 0.0, m, 0.0, b,
                 0.0, 0.0, 0.0, 1.0, 0.0,
             ]
         }
@@ -366,36 +293,18 @@ pub(super) fn scene_filter_to_matrix(f: crate::scene::SceneFilter) -> [f32; 20] 
             let a = a.clamp(0.0, 1.0);
             let d = 1.0 - 2.0 * a;
             [
-                d, 0.0, 0.0, 0.0, a, //
-                0.0, d, 0.0, 0.0, a, //
-                0.0, 0.0, d, 0.0, a, //
+                d, 0.0, 0.0, 0.0, a,
+                0.0, d, 0.0, 0.0, a,
+                0.0, 0.0, d, 0.0, a,
                 0.0, 0.0, 0.0, 1.0, 0.0,
             ]
         }
     }
 }
 
-/// Roadmap R5 — upgraded planner that introduces a downscale level
-/// for blurs beyond what the cascade alone can reach.
-///
-/// Returns `(level, passes, step_px)` where `level ∈ {1, 2, 4, 8}`
-/// is the resolution divisor for the blur intermediate. A `level`
-/// of 1 keeps everything at native resolution (existing behavior);
-/// higher levels halve the work-resolution `level` times, so the
-/// effective blur radius in source-pixel units becomes
-/// `step_px · √passes · level`.
-///
-/// Heuristic: at native resolution the cascade caps at
-/// `SINGLE_LEVEL_MAX_RADIUS ≈ 28` px (50 passes at MAX_STEP_PX = 2,
-/// 2σ → blur_radius). Beyond that we step down by powers of 2 so
-/// the *scaled* radius stays under the cap.
-///
-/// `passes` and `step_px` are then `blur_kernel_plan(blur_radius_px
-/// / level)` — the cascade plan for the radius as it appears at
-/// the scaled resolution.
 pub(crate) fn blur_kernel_plan_with_downscale(blur_radius_px: f32) -> (u32, usize, f32) {
     const SINGLE_LEVEL_MAX_RADIUS: f32 = 28.0;
-    const MAX_LEVEL: u32 = 8; // Stops the level chain at quarter-quarter res.
+    const MAX_LEVEL: u32 = 8;
 
     let level: u32 = if blur_radius_px <= SINGLE_LEVEL_MAX_RADIUS {
         1
@@ -498,26 +407,24 @@ mod blur_plan_tests {
 
     #[test]
     fn small_radius_uses_one_pass_with_step_eq_sigma() {
-        let (passes, step) = blur_kernel_plan(2.0); // σ_target = 1.0
+        let (passes, step) = blur_kernel_plan(2.0);
         assert_eq!(passes, 1);
         assert_close(step, 1.0, 0.01, "step matches target σ when σ ≤ 2");
     }
 
     #[test]
     fn radius_at_step_cap_still_one_pass() {
-        let (passes, step) = blur_kernel_plan(4.0); // σ_target = 2.0
+        let (passes, step) = blur_kernel_plan(4.0);
         assert_eq!(passes, 1);
         assert_close(step, 2.0, 0.01, "σ at MAX_STEP_PX still single-pass");
     }
 
     #[test]
     fn large_radius_cascades() {
-        // σ_target = 5, MAX_STEP_PX = 2 → passes = ceil((5/2)²) = 7
         let (passes, step) = blur_kernel_plan(10.0);
         assert_eq!(passes, 7);
         assert_close(step, 2.0, 0.01, "step pinned at MAX_STEP_PX for cascaded");
 
-        // σ_total = step·√passes ≈ 2·√7 ≈ 5.29 ≥ target 5.0
         let actual_sigma = step * (passes as f32).sqrt();
         assert!(
             actual_sigma >= 5.0,
@@ -548,8 +455,6 @@ mod blur_plan_tests {
 
     #[test]
     fn pr5_medium_radius_picks_level_two() {
-        // Radii between 28 and 56 round up to level 2 (next power
-        // of 2 above ceil(radius / 28)).
         let (level, _, _) = blur_kernel_plan_with_downscale(40.0);
         assert_eq!(level, 2, "radius 40 picks level 2");
     }
@@ -564,19 +469,12 @@ mod blur_plan_tests {
 
     #[test]
     fn pr5_passes_stay_unclipped_for_realistic_radii() {
-        // At every level chosen by the heuristic, for radii up to
-        // MAX_LEVEL * SINGLE_LEVEL_MAX_RADIUS = 8 * 28 = 224, the
-        // scaled cascade should stay within the 50-pass cap. Beyond
-        // 224 the downscale heuristic clamps at level 8 and σ-clip
-        // returns; documenting that as a known limit.
         for &r in &[8.0_f32, 28.0, 40.0, 64.0, 100.0, 200.0, 224.0] {
             let (level, passes, _) = blur_kernel_plan_with_downscale(r);
             assert!(
                 passes <= 50,
                 "radius {r}: at level {level}, passes = {passes} exceeds MAX_PASSES"
             );
-            // For radii in this range the cascade should not be at
-            // the cap (it has headroom).
             if r <= 200.0 {
                 assert!(
                     passes < 50,

@@ -1,9 +1,4 @@
 #![cfg(feature = "classic-vello")]
-// Copyright 2026 Mark Alan Boykin
-// This Source Code Form is subject to the terms of the Mozilla Public
-// License, v. 2.0. If a copy of the MPL was not distributed with this
-// file, You can obtain one at https://mozilla.org/MPL/2.0/.
-// SPDX-License-Identifier: MPL-2.0
 
 use std::sync::Arc;
 
@@ -112,8 +107,6 @@ fn keyed_surface_rebuild_keeps_prefix_glyphs_when_tail_is_added() {
     assert!(painted_in_band(&prefix_bytes, 20, 120) > 100);
 
     assert!(renderer.invalidate_surface_tiles(surface));
-    // A document relayout rebuilds its font sidecar, so the complete frame
-    // carries equivalent bytes under a fresh blob identity.
     let complete = scene(Arc::new((*font).clone()), &[48.0, 88.0, 158.0, 208.0]);
     let (complete_target, complete_view) = target(&handles.device);
     renderer.render_vello_scaled_for(

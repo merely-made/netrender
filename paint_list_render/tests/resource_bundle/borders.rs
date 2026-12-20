@@ -1,5 +1,3 @@
-// Copyright 2026 Mark Alan Boykin
-// SPDX-License-Identifier: MPL-2.0
 #![cfg(feature = "resource-bundle")]
 
 use super::*;
@@ -154,8 +152,6 @@ fn joined_rounded_border_preserves_transparent_hole_corners_and_side_alpha() {
     let at = |x: usize, y: usize| &pixels[(y * 24 + x) * 4..(y * 24 + x + 1) * 4];
     assert_eq!(at(0, 0), [0, 0, 0, 0]);
     assert_eq!(at(12, 12), [0, 0, 0, 0]);
-    // Inside the rounded ring but inside the rectangular inner bounding box:
-    // this corner crescent was absent when side polygons stopped at that box.
     assert!(
         at(22, 1)[3] > 20,
         "rounded inner-corner crescent was left unpainted"

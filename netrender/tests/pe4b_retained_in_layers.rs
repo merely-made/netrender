@@ -1,23 +1,3 @@
-// Copyright 2026 Mark Alan Boykin
-// This Source Code Form is subject to the terms of the Mozilla Public
-// License, v. 2.0. If a copy of the MPL was not distributed with this
-// file, You can obtain one at https://mozilla.org/MPL/2.0/.
-// SPDX-License-Identifier: MPL-2.0
-
-//! Roadmap E4, genet T4 — retained placements inside layer scopes.
-//!
-//! `pe4_fragment_retention.rs` pins the depth-0 path. This file pins the
-//! increment: `PushLayer` / `PopLayer` are hoisted onto the master
-//! `vello::Scene`, so a placement inside an open layer appends its cached
-//! lowering into that layer instead of inlining the fragment's ops.
-//!
-//! Every case is an *independently expanded* reference: a second scene, in a
-//! second `Renderer`, that pushes the same content directly under the same
-//! layer and never touches the retained path. Byte equality against that is
-//! the load-bearing assertion; the counters only mean something once it holds.
-//!
-//! Content is opaque rects, deterministic under vello's area AA on one
-//! device — the same oracle choice pe4 and the p2 goldens made.
 #![cfg(feature = "classic-vello")]
 
 use std::sync::{Mutex, OnceLock};
@@ -27,8 +7,6 @@ use netrender::{boot, create_netrender_instance, ColorLoad, NetrenderOptions, Re
 
 const DIM: u32 = 256;
 const TILE: u32 = 64;
-
-// ── harness ───────────────────────────────────────────────────────────
 
 fn make_target(device: &wgpu::Device) -> (wgpu::Texture, wgpu::TextureView) {
     let texture = device.create_texture(&wgpu::TextureDescriptor {
@@ -72,8 +50,6 @@ fn render_bytes(r: &Renderer, handles: &netrender::WgpuHandles, scene: &Scene) -
     r.wgpu_device.read_rgba8_texture(&target, DIM, DIM)
 }
 
-// ── the shared content ────────────────────────────────────────────────
-
 fn card_fragment() -> SceneFragment {
     let mut f = SceneFragment::new();
     f.push_rect(0.0, 0.0, 96.0, 72.0, [0.9, 0.9, 0.95, 1.0]);
@@ -82,7 +58,6 @@ fn card_fragment() -> SceneFragment {
     f
 }
 
-/// The same content pushed flat at `(dx, dy)` — the independent expansion.
 fn card_flat(scene: &mut Scene, dx: f32, dy: f32) {
     scene.push_rect(dx, dy, dx + 96.0, dy + 72.0, [0.9, 0.9, 0.95, 1.0]);
     scene.push_rect(
@@ -107,8 +82,6 @@ fn base_scene() -> Scene {
     s
 }
 
-/// The three layer kinds the done-condition names. The clip rect deliberately
-/// cuts the card's left and top edges so the clip is load-bearing.
 fn rect_clip_layer() -> SceneLayer {
     SceneLayer::clip(SceneClip::Rect {
         rect: [64.0, 48.0, 192.0, 160.0],
@@ -126,7 +99,6 @@ fn filter_layer() -> SceneLayer {
     l
 }
 
-/// Retained: the card placed inside `layer`.
 fn placed_in_layer(id: u64, layer: SceneLayer, dx: f32, dy: f32) -> Scene {
     let mut s = base_scene();
     s.push_layer(layer);
@@ -135,7 +107,6 @@ fn placed_in_layer(id: u64, layer: SceneLayer, dx: f32, dy: f32) -> Scene {
     s
 }
 
-/// Expanded: the same content inlined inside the same `layer`.
 fn expanded_in_layer(layer: SceneLayer, dx: f32, dy: f32) -> Scene {
     let mut s = base_scene();
     s.push_layer(layer);
@@ -144,8 +115,6 @@ fn expanded_in_layer(layer: SceneLayer, dx: f32, dy: f32) -> Scene {
     s
 }
 
-/// One case: retained-in-layer must equal the independent expansion, and the
-/// layer must actually change pixels (otherwise byte equality proves nothing).
 fn assert_layer_case(what: &str, layer: SceneLayer, dx: f32, dy: f32) {
     let handles = boot().expect("wgpu boot");
 
@@ -160,8 +129,6 @@ fn assert_layer_case(what: &str, layer: SceneLayer, dx: f32, dy: f32) {
     let ref_r = renderer(&handles);
     let expected = render_bytes(&ref_r, &handles, &expanded_in_layer(layer, dx, dy));
 
-    // Positive control: the same content with no layer at all must differ,
-    // so an equality that ignored the layer entirely could not pass.
     let bare_r = renderer(&handles);
     let mut bare = base_scene();
     card_flat(&mut bare, dx, dy);
@@ -182,8 +149,6 @@ fn assert_layer_case(what: &str, layer: SceneLayer, dx: f32, dy: f32) {
     );
 }
 
-// ── done-condition 1: three layer kinds, expanded references ──────────
-
 #[test]
 fn rect_clip_layer_placement_matches_expanded_reference() {
     assert_layer_case("rect clip", rect_clip_layer(), 40.0, 32.0);
@@ -199,9 +164,6 @@ fn filter_layer_placement_matches_expanded_reference() {
     assert_layer_case("element filter", filter_layer(), 40.0, 32.0);
 }
 
-/// Nesting plus painter order across the fragment boundary, both inside the
-/// scope: the hoisted push/pop keep a depth counter, and a run must flush
-/// before every append or the direct ops would reorder around the placement.
 #[test]
 fn nested_layers_keep_painter_order_around_a_placement() {
     let handles = boot().expect("wgpu boot");
@@ -210,9 +172,9 @@ fn nested_layers_keep_painter_order_around_a_placement() {
         let mut s = base_scene();
         s.push_layer(alpha_layer());
         s.push_layer(rect_clip_layer());
-        s.push_rect(30.0, 30.0, 150.0, 150.0, [1.0, 0.85, 0.1, 1.0]); // under
+        s.push_rect(30.0, 30.0, 150.0, 150.0, [1.0, 0.85, 0.1, 1.0]);
         place(&mut s);
-        s.push_rect(90.0, 90.0, 130.0, 130.0, [0.1, 0.1, 0.1, 1.0]); // over
+        s.push_rect(90.0, 90.0, 130.0, 130.0, [0.1, 0.1, 0.1, 1.0]);
         s.pop_layer();
         s.pop_layer();
         s
@@ -235,11 +197,6 @@ fn nested_layers_keep_painter_order_around_a_placement() {
     assert_eq!(frag_r.fragment_lower_count(), Some(1));
 }
 
-/// Done-condition 1 across a moving placement: every frame of a
-/// placement-only walk must match its independent expansion, in all three
-/// layer kinds. One long-lived `Renderer` walks the placement, so the whole
-/// cross-frame cache lattice is under test; the reference side stays a fresh
-/// `Renderer` per frame because it is the independent oracle.
 #[test]
 fn moving_placements_match_expanded_references() {
     let handles = boot().expect("wgpu boot");
@@ -273,13 +230,6 @@ fn moving_placements_match_expanded_references() {
     }
 }
 
-// ── done-condition 2: lower count flat across placement-only frames ───
-
-/// The same registered fragment placed at a new transform every frame, on one
-/// long-lived `Renderer`, in all three layer kinds. The count must not grow:
-/// before the hoist, a layer-scoped placement inlined and the count stayed at
-/// zero because nothing was ever retained; now it is one lowering per
-/// fragment, for good.
 #[test]
 fn layer_scoped_placement_lowers_once_across_moving_frames() {
     let handles = boot().expect("wgpu boot");
@@ -309,8 +259,6 @@ fn layer_scoped_placement_lowers_once_across_moving_frames() {
     }
 }
 
-// ── done-condition 3: the layer-scope warning no longer fires ─────────
-
 struct CaptureLogger;
 
 static WARNINGS: OnceLock<Mutex<Vec<String>>> = OnceLock::new();
@@ -334,10 +282,6 @@ impl log::Log for CaptureLogger {
     fn flush(&self) {}
 }
 
-/// The planar fixture — a clip layer per body, placements only — must emit no
-/// fragment-path warning at all: not the retired layer-scope fallback, not an
-/// unregistered id, not `scene_to_vello`'s no-registry arm. Records are shared
-/// across this binary's tests, which only widens what the assertion covers.
 #[test]
 fn planar_clip_fixture_emits_no_fragment_warning() {
     let _ = log::set_logger(&CaptureLogger);
@@ -354,7 +298,6 @@ fn planar_clip_fixture_emits_no_fragment_warning() {
         for (i, id) in ids.iter().enumerate() {
             let dx = 8.0 + (i % 3) as f32 * 72.0 + frame as f32 * 3.0;
             let dy = 8.0 + (i / 3) as f32 * 108.0 + frame as f32 * 2.0;
-            // Each body inside its own content-box clip, the genet shape.
             s.push_layer(SceneLayer::clip(SceneClip::Rect {
                 rect: [dx, dy, dx + 96.0, dy + 72.0],
                 radii: [0.0; 4],

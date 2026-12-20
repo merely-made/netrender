@@ -1,5 +1,3 @@
-"""Turn the probe's raw JSON into the L0a receipt (JSON + markdown)."""
-
 import json
 import subprocess
 
@@ -57,7 +55,6 @@ def fmt(x, n=2):
 
 
 def ceiling(cells, budget=16.0):
-    """Largest element count whose median frame time is under `budget` ms."""
     ok = [c for c in cells if c["frame_ms"] is not None and c["frame_ms"] < budget]
     if not ok:
         return None

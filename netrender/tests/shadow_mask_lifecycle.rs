@@ -1,13 +1,3 @@
-// Copyright 2026 Mark Alan Boykin
-// This Source Code Form is subject to the terms of the Mozilla Public
-// License, v. 2.0. If a copy of the MPL was not distributed with this
-// file, You can obtain one at https://mozilla.org/MPL/2.0/.
-// SPDX-License-Identifier: MPL-2.0
-
-//! Actual shadow-helper resource replacement, cached-scene refresh and retirement.
-//! Reused and fresh oracle renderers share one Device/Queue. Scene geometry/key
-//! stay constant while only mask parameters change. Optional captures are receipt
-//! output, not fixtures used by the assertions.
 #![cfg(feature = "classic-vello")]
 use netrender::{
     boot, create_netrender_instance,
@@ -225,8 +215,6 @@ fn repeated_shadow_key_refresh_resize_and_retire_match_same_device_oracle() {
         );
         capture(&format!("retired-{lane}"), &pixels);
     }
-    // Re-admission under the same key after retirement must rebuild the exact
-    // unchanged Scene and both keyed stores rather than reuse a missing handle.
     reused.build_box_shadow_mask(KEY, 64, [16.0, 16.0, 48.0, 48.0], 4.0, 4.0, false);
     assert_eq!(reused.vello_live_texture_registrations(), Some(1));
     let fresh = renderer(&handles);

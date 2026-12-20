@@ -1,43 +1,3 @@
-// Copyright the WebRender authors (Mozilla): derived from webrender/src/renderer.rs under MPL-2.0.
-// Copyright 2026 Mark Alan Boykin
-// This Source Code Form is subject to the terms of the Mozilla Public
-// License, v. 2.0. If a copy of the MPL was not distributed with this
-// file, You can obtain one at https://mozilla.org/MPL/2.0/.
-// SPDX-License-Identifier: MPL-2.0
-
-//! `Renderer` shell — vello-backed.
-//!
-//! Public entry point: [`Renderer::render_vello`]. The renderer
-//! owns a [`crate::vello_tile_rasterizer::VelloTileRasterizer`]
-//! (constructed at init when `NetrenderOptions::enable_vello` is
-//! true) and a [`TileCache`] (constructed when
-//! `NetrenderOptions::tile_cache_size` is `Some(_)`). Both must be
-//! present for `render_vello` to succeed.
-//!
-//! The Renderer used to host a parallel batched-WGSL rasterizer
-//! (`prepare()` / `render()` returning `PreparedFrame`); that path
-//! was retired in favor of a single vello pipeline. The brush
-//! pipeline factories on `WgpuDevice` (brush_blur, clip_rectangle)
-//! are still used by render-graph tasks, but the rasterizer-side
-//! brush_solid / brush_rect_solid / brush_image / brush_gradient
-//! factories are now unreachable from netrender; they're slated for
-//! removal from `netrender_device` in a follow-up.
-//!
-//! Phase mapping after the cleanup:
-//!
-//! - **Phase 6** (render-graph for filters / blur / clip-mask
-//!   tasks) lives on, intersecting with the rasterizer via
-//!   [`Renderer::insert_image_vello`] — render-graph outputs
-//!   become image sources for vello scenes.
-//! - **Phase 7** picture caching is now the [`TileCache`]
-//!   algorithm + the per-tile `vello::Scene` cache inside
-//!   `VelloTileRasterizer`.
-//! - **Phase 8** gradients (linear / radial / conic / N-stop) are
-//!   `peniko::Gradient` mapped from `SceneGradient`; see
-//!   `vello_rasterizer::scene_to_vello`.
-//! - **Phase 9** clips are vello `push_layer` shapes (axis-aligned
-//!   today; arbitrary path on Phase 9' completion).
-
 pub(crate) mod init;
 
 use std::collections::{HashMap, HashSet};
@@ -69,14 +29,10 @@ pub(crate) use rg2b::RasterExecution;
 
 use filters::{make_external_tail_target, scene_segment_fragment, scene_tail_fragment};
 
-/// Refusal from Classic retained-fragment admission.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RetainedFragmentError {
-    /// The renderer was constructed without Classic Vello.
     Unavailable,
-    /// Retained fragment content places another retained fragment.
     NestedFragment,
-    /// An update named an id that this renderer does not retain.
     MissingFragment { id: crate::scene::FragmentId },
 }
 
@@ -94,44 +50,17 @@ impl std::error::Error for RetainedFragmentError {}
 
 pub struct Renderer {
     pub wgpu_device: WgpuDevice,
-    /// A build without classic Vello cannot construct a Renderer, so every
-    /// method is statically unreachable there and its code is not linked.
     #[cfg(not(feature = "classic-vello"))]
     pub(crate) unavailable: std::convert::Infallible,
-    /// Phase 7: tile-cache invalidation algorithm. Configured via
-    /// `NetrenderOptions::tile_cache_size`. Required for
-    /// `render_vello` (the vello rasterizer holds its per-tile
-    /// `vello::Scene` cache against this tile cache's coords).
     pub(crate) tile_cache: Option<Mutex<TileCache>>,
-    /// Tile size `tile_cache` was built with; per-surface caches
-    /// ([`Self::render_vello_scaled_for`]) mint theirs to match.
     pub(crate) tile_cache_tile_size: Option<u32>,
-    /// Per-SURFACE tile state for hosts that rasterize several retained
-    /// surfaces through one renderer (P4, shell paint plan 2026-07-03). Tile
-    /// invalidation is a diff against the PREVIOUS scene, so interleaving
-    /// different surfaces through the one shared `tile_cache` dirtied every
-    /// tile on every call (measured: 234/234 tiles rebuilt per settled frame,
-    /// and a small card render spending 90-150ms diffing against foreign tile
-    /// state). Keyed by a host-chosen surface id; each entry pairs a
-    /// `TileCache` with its per-tile scene store so a surface only ever diffs
-    /// against itself. LRU-capped.
     pub(crate) surface_tiles: Mutex<SurfaceTiles>,
-    /// Phase 7' — vello-backed tile rasterizer. Constructed at init
-    /// when `NetrenderOptions::enable_vello` is true.
     pub(crate) vello_rasterizer: Option<Mutex<crate::vello_tile_rasterizer::VelloTileRasterizer>>,
     projection_pipeline: std::sync::OnceLock<wgpu::ComputePipeline>,
-    /// Per-target-format pipeline cache for zero-copy external overlays.
     pub(crate) external_texture_pipelines:
         Mutex<HashMap<wgpu::TextureFormat, ExternalTexturePipeline>>,
-    /// Host producer images staged for Vello's COPY_SRC, straight-alpha image
-    /// atlas import. Keys are host-derived and remain stable for one live
-    /// producer; entries are explicitly retired by `unregister_external_image`.
     external_images: Mutex<HashMap<ImageKey, ExternalImageState>>,
     external_image_staging_pipeline: Mutex<Option<ExternalImageStagingPipeline>>,
-    /// Filter-result texture slots currently registered with the rasterizer.
-    /// One entry per filtered layer
-    /// the frame needs, reused frame to frame so a cached tile's baked Vello
-    /// handle stays valid. See `Renderer::publish_filter_texture`.
     pub(crate) filter_image_slots: Mutex<HashSet<ImageKey>>,
 }
 
@@ -141,8 +70,6 @@ struct ExternalImageState {
     generation: u64,
 }
 
-/// See [`Renderer::surface_tiles`]: the per-surface tile states plus a
-/// monotonic use counter for LRU eviction.
 #[derive(Default)]
 pub(crate) struct SurfaceTiles {
     pub(crate) clock: u64,
@@ -155,34 +82,19 @@ impl SurfaceTiles {
     }
 }
 
-/// One retained surface's tile state: its own invalidation cache and the
-/// per-tile `vello::Scene` store that pairs with it.
 pub(crate) struct SurfaceTileState {
     pub(crate) tile_cache: TileCache,
     pub(crate) tile_scenes: HashMap<crate::tile_cache::TileCoord, vello::Scene>,
     pub(crate) last_used: u64,
 }
 
-/// Cap on distinct surfaces holding tile state. Above it the least-recently
-/// used entry is evicted (its next render simply rebuilds cold). Sized for a
-/// shell's surfaces plus a healthy set of card tiles.
 const MAX_SURFACE_TILE_STATES: usize = 64;
 
-/// Per-frame load policy on the color attachment for `render_vello`.
-/// `Clear(c)` maps to vello's `RenderParams::base_color`. `Load` is
-/// not supported on the vello path (vello always overwrites the
-/// entire target); it's accepted for API compatibility and treated
-/// as `Clear(transparent)`.
 pub enum ColorLoad {
     Clear(wgpu::Color),
     Load,
 }
 
-/// Host-supplied metadata for one opaque tenant producer in a frame.
-///
-/// Netrender records these values in the returned receipt and deterministic
-/// logical plan dump. It does not interpret the producer's internal resource
-/// topology or submission policy.
 #[derive(Clone, Debug)]
 #[non_exhaustive]
 pub struct OpaqueTenantMetadata {
@@ -191,8 +103,6 @@ pub struct OpaqueTenantMetadata {
     pub fallback_count: u64,
     pub scene_op_boundary: usize,
     pub placement: ExternalTexturePlacement,
-    /// `None` means that the caller did not report the tenant's physical
-    /// submissions. This is caller-declared metadata, not a Netrender count.
     pub caller_reported_physical_submission_count: Option<u64>,
 }
 
@@ -220,9 +130,6 @@ impl OpaqueTenantMetadata {
     }
 }
 
-/// One tenant-owned, same-device physical color texture plus its frame
-/// metadata. The texture handle is cloned into Netrender's private graph;
-/// ownership remains with the caller's handle lifetime.
 #[non_exhaustive]
 pub struct OpaqueTenantInput<'a> {
     pub texture: &'a wgpu::Texture,
@@ -235,7 +142,6 @@ impl<'a> OpaqueTenantInput<'a> {
     }
 }
 
-/// Receipt for one opaque tenant graph participation.
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct OpaqueTenantReceipt {
@@ -245,10 +151,7 @@ pub struct OpaqueTenantReceipt {
     pub scene_op_boundary: usize,
     pub caller_reported_physical_submission_count: Option<u64>,
     pub logical_opaque_producer_boundaries: usize,
-    /// Graph-only encoder count. It does not count Vello or tenant submits.
     pub graph_encoder_batches: usize,
-    /// Graph-only submission count. It does not imply a single physical frame
-    /// submission because opaque producers may submit independently.
     pub graph_submission_boundaries: usize,
     pub logical_plan_dump: String,
 }
@@ -259,7 +162,6 @@ impl Default for ColorLoad {
     }
 }
 
-/// A private binding and its admitted expected content. Keys are full physical keys.
 #[derive(Clone, Copy, Debug)]
 pub struct ExternalImagePromotion {
     pub temporary: ImageKey,
@@ -277,9 +179,6 @@ pub enum ExternalImagePromotionError {
 }
 
 impl Renderer {
-    /// Publish qualified private images without a new conversion, atlas upload,
-    /// or provider submission. The host owns serialization and whole-frame
-    /// acceptance; this method proves only complete resource move admission.
     pub fn promote_external_images(
         &self,
         moves: &[ExternalImagePromotion],
@@ -302,8 +201,6 @@ impl Renderer {
         let Some(rasterizer) = &self.vello_rasterizer else {
             return Err(ExternalImagePromotionError::Unavailable);
         };
-        // The established stage/unregister paths release their state lock
-        // before taking rasterizer. They never hold the opposite lock order.
         let mut images = self.external_images.lock().expect("external_images lock");
         let mut rasterizer = rasterizer.lock().expect("vello_rasterizer lock");
         for item in moves {
@@ -341,14 +238,6 @@ impl Renderer {
         Ok(())
     }
 
-    /// Stage a same-device producer for use as a normal [`SceneImage`].
-    ///
-    /// The source may omit `COPY_SRC`: staging samples it on the GPU, converts
-    /// premultiplied WebGL output to Vello's required straight alpha, and
-    /// registers the resulting `Rgba8Unorm + COPY_SRC` texture under `key`.
-    /// A repeated `(key, size, generation)` is a no-op; callers must advance
-    /// `generation` whenever producer content changes and must never reuse a
-    /// live key for another producer.
     pub fn stage_external_image(
         &self,
         key: ImageKey,
@@ -407,7 +296,6 @@ impl Renderer {
             .insert(key, ExternalImageState { size, generation });
     }
 
-    /// Retire a host producer image and its Vello atlas registration.
     pub fn unregister_external_image(&self, key: ImageKey) -> bool {
         #[cfg(not(feature = "classic-vello"))]
         let () = match self.unavailable {};
@@ -427,9 +315,6 @@ impl Renderer {
         removed
     }
 
-    /// Clear cache state whose scene hashes do not include Vello override
-    /// identities. Called only after a replacement or removal, never for a
-    /// same-sized refresh which keeps the old identity valid.
     fn invalidate_external_image_tile_caches(&self) {
         #[cfg(not(feature = "classic-vello"))]
         let () = match self.unavailable {};
@@ -443,19 +328,12 @@ impl Renderer {
             .clear();
     }
 
-    /// Borrow the tile cache mutex (used by tests for invalidation
-    /// inspection). Returns `None` if `tile_cache_size` was `None`.
     pub fn tile_cache(&self) -> Option<&Mutex<TileCache>> {
         #[cfg(not(feature = "classic-vello"))]
         let () = match self.unavailable {};
         self.tile_cache.as_ref()
     }
 
-    /// Retire the retained tile state for one keyed surface.
-    ///
-    /// Hosts must call this when a surface's document or other content source
-    /// is replaced in place. Its next keyed render then rebuilds from the full
-    /// scene instead of reusing tile scenes from the previous content source.
     pub fn invalidate_surface_tiles(&self, surface: u64) -> bool {
         #[cfg(not(feature = "classic-vello"))]
         let () = match self.unavailable {};
@@ -464,25 +342,6 @@ impl Renderer {
             .expect("surface_tiles lock")
             .invalidate(surface)
     }
-    /// Register a GPU-resident wgpu texture as an image source for
-    /// subsequent `render_vello` calls under the given `ImageKey`.
-    /// Render-graph outputs (blur results, mask coverage textures,
-    /// etc.) become addressable from within a vello scene's
-    /// `SceneImage` primitives via this entry point.
-    ///
-    /// The texture is cloned (cheap — `wgpu::Texture` is internally
-    /// Arc-shared) and handed to `vello::Renderer::register_texture`
-    /// (Path B from rasterizer plan §3.5). Entries persist across
-    /// `render_vello` calls until `unregister_image_vello` is
-    /// called or the renderer is dropped. Overrides win over
-    /// `scene.image_sources` entries with the same `ImageKey`.
-    /// Reusing a key refreshes same-sized pixels without changing cached
-    /// image identities; a resize retires the old identity and rebuilds
-    /// global, per-surface and retained scene caches.
-    ///
-    /// # Panics
-    ///
-    /// If `enable_vello` was false at construction.
     pub fn insert_image_vello(&self, key: ImageKey, texture: Arc<wgpu::Texture>) {
         #[cfg(not(feature = "classic-vello"))]
         let () = match self.unavailable {};
@@ -498,9 +357,6 @@ impl Renderer {
         }
     }
 
-    /// Drop a previously-registered `insert_image_vello` entry.
-    /// No-op if `key` was never registered or `enable_vello` is
-    /// false.
     pub fn unregister_image_vello(&self, key: ImageKey) {
         #[cfg(not(feature = "classic-vello"))]
         let () = match self.unavailable {};
@@ -515,11 +371,6 @@ impl Renderer {
         }
     }
 
-    /// Poll deferred Classic curve-quality results without blocking. Returns pending
-    /// counter count/bytes, or `None` when Classic was not enabled. Normal Classic
-    /// rendering submits before these results arrive; after a bounded host readback
-    /// or event-loop wait, qualify the final frame only when this returns `(0, 0)`.
-    /// A provider quality limit or failed counter download remains a typed Vello error.
     pub fn poll_vello_curve_quality(&self) -> Result<Option<(usize, u64)>, vello::Error> {
         #[cfg(not(feature = "classic-vello"))]
         let () = match self.unavailable {};
@@ -530,7 +381,6 @@ impl Renderer {
         rast.poll_curve_quality().map(Some)
     }
 
-    /// Pending Classic quality counter count and exact bytes, without polling.
     pub fn vello_curve_quality_status(&self) -> Option<(usize, u64)> {
         #[cfg(not(feature = "classic-vello"))]
         let () = match self.unavailable {};
@@ -539,10 +389,6 @@ impl Renderer {
         Some(rast.curve_quality_status())
     }
 
-    /// Number of tiles whose `vello::Scene`s were rebuilt during
-    /// the most recent `render_vello` call. `0` after a no-op
-    /// frame (unchanged scene). Returns `None` if `enable_vello`
-    /// was false.
     pub fn vello_last_dirty_count(&self) -> Option<usize> {
         #[cfg(not(feature = "classic-vello"))]
         let () = match self.unavailable {};
@@ -551,9 +397,6 @@ impl Renderer {
         Some(rast.last_dirty_count())
     }
 
-    /// Number of tile-Scenes currently held in the vello
-    /// rasterizer's cache. Returns `None` if `enable_vello` was
-    /// false.
     pub fn vello_cached_tile_count(&self) -> Option<usize> {
         #[cfg(not(feature = "classic-vello"))]
         let () = match self.unavailable {};
@@ -562,12 +405,6 @@ impl Renderer {
         Some(rast.cached_tile_count())
     }
 
-    /// Live Vello texture handles held by the rasterizer — every
-    /// `register_texture` that has not been retired, host external images and
-    /// filter results alike. On a scene whose only image overrides come from
-    /// filters this is the filter-texture count, and it is the receipt that
-    /// the filter passes reuse handles instead of minting one per frame.
-    /// Returns `None` if `enable_vello` was false.
     pub fn vello_live_texture_registrations(&self) -> Option<usize> {
         #[cfg(not(feature = "classic-vello"))]
         let () = match self.unavailable {};
@@ -576,20 +413,10 @@ impl Renderer {
         Some(rast.live_texture_registrations())
     }
 
-    /// Roadmap E4 — register a retained fragment. The returned id is
-    /// stable until `remove_fragment`; place it per frame with
-    /// [`crate::scene::Scene::place_fragment`]. The fragment's
-    /// lowering is cached across frames, so placement-only changes
-    /// (pan / scroll / drag) cost an append, not a re-lower.
-    /// Returns `None` if Classic Vello is unavailable or the fragment
-    /// contains a nested retained placement. Use [`Self::try_register_fragment`]
-    /// to distinguish those refusals.
     pub fn register_fragment(&self, fragment: crate::scene::SceneFragment) -> Option<u64> {
         self.try_register_fragment(fragment).ok()
     }
 
-    /// Register a Classic retained fragment with an explicit refusal reason.
-    /// Nested retained placements are unsupported by both Classic and Sparse.
     pub fn try_register_fragment(
         &self,
         fragment: crate::scene::SceneFragment,
@@ -607,11 +434,6 @@ impl Renderer {
         Ok(rast.retained.register(fragment))
     }
 
-    /// Roadmap E4 — replace a retained fragment's content. Bumps its
-    /// generation, so the next frame that places it re-lowers.
-    /// Returns `Some(false)` if the id is unknown or the replacement
-    /// contains a nested retained placement; `None` if Classic Vello is
-    /// unavailable. Use [`Self::try_update_fragment`] for the precise reason.
     pub fn update_fragment(&self, id: u64, fragment: crate::scene::SceneFragment) -> Option<bool> {
         match self.try_update_fragment(id, fragment) {
             Ok(()) => Some(true),
@@ -620,8 +442,6 @@ impl Renderer {
         }
     }
 
-    /// Replace a Classic retained fragment without changing its old content
-    /// or cached lowering when admission fails.
     pub fn try_update_fragment(
         &self,
         id: u64,
@@ -645,9 +465,6 @@ impl Renderer {
         Ok(())
     }
 
-    /// Roadmap E4 — drop a retained fragment. Placing a removed id
-    /// warns and paints nothing. Returns `Some(false)` if the id is
-    /// unknown, `None` if `enable_vello` was false.
     pub fn remove_fragment(&self, id: u64) -> Option<bool> {
         #[cfg(not(feature = "classic-vello"))]
         let () = match self.unavailable {};
@@ -656,9 +473,6 @@ impl Renderer {
         Some(rast.retained.remove(id))
     }
 
-    /// Roadmap E4 receipt — how many times any fragment has been
-    /// lowered since construction. Flat across placement-only frames;
-    /// grows by one per content generation actually placed.
     pub fn fragment_lower_count(&self) -> Option<u64> {
         #[cfg(not(feature = "classic-vello"))]
         let () = match self.unavailable {};
@@ -667,8 +481,6 @@ impl Renderer {
         Some(rast.retained.lower_count())
     }
 
-    /// Roadmap E4 receipt — how many frames reused the cached master
-    /// wholesale (nothing changed at all, not even placement).
     pub fn fragment_master_hits(&self) -> Option<u64> {
         #[cfg(not(feature = "classic-vello"))]
         let () = match self.unavailable {};
@@ -676,15 +488,6 @@ impl Renderer {
         let rast = rast_mutex.lock().expect("vello_rasterizer lock");
         Some(rast.retained.master_hits())
     }
-    /// `target_view`'s texture dimensions are the render size — pass a full
-    /// mip-0 view of a viewport-sized texture.
-    ///
-    /// # Panics
-    ///
-    /// - If `enable_vello` was false at construction.
-    /// - If `tile_cache_size` was `None` at construction.
-    /// - If a vello render error occurs (mirrors the existing
-    ///   `render()` shape, which doesn't return a Result).
     pub fn render_vello(&self, scene: &Scene, target_view: &wgpu::TextureView, clear: ColorLoad) {
         #[cfg(not(feature = "classic-vello"))]
         let () = match self.unavailable {};
@@ -692,8 +495,6 @@ impl Renderer {
             .unwrap_or_else(|error| panic!("vello render_to_texture failed: {error:?}"));
     }
 
-    /// Checked Classic rendering. Provider errors reach the host recovery owner;
-    /// configuration preconditions are the same as [`Self::render_vello`].
     pub fn render_vello_checked(
         &self,
         scene: &Scene,
@@ -705,12 +506,6 @@ impl Renderer {
         self.render_vello_scaled_checked(scene, target_view, clear, 1.0)
     }
 
-    /// Like [`render_vello`](Self::render_vello) but rasterizes a logical-coord scene
-    /// into a `scale`×-larger target via a root scale affine — the device-pixel-ratio
-    /// path for crisp content on HiDPI displays. The `target_view` must be a full mip-0
-    /// view of a texture `scale`× the scene's viewport; **its dimensions are the render
-    /// size**, so a host laying out at a truncated `physical / scale` still fills every
-    /// row. (Auto-DPI D2.)
     pub fn render_vello_scaled(
         &self,
         scene: &Scene,
@@ -724,8 +519,6 @@ impl Renderer {
             .unwrap_or_else(|error| panic!("vello render_to_texture failed: {error:?}"));
     }
 
-    /// Checked scaled Classic rendering. A failed submission is returned with
-    /// its provider error; later host checks must not count the target as success.
     pub fn render_vello_scaled_checked(
         &self,
         scene: &Scene,
@@ -746,9 +539,6 @@ impl Renderer {
 
         let mut rast = rast_mutex.lock().expect("vello_rasterizer lock");
         let mut tc = tc_mutex.lock().expect("tile_cache lock");
-        // Legacy shared path: the rasterizer's own tile-scene store rides with
-        // the shared tile cache (one-surface hosts; multi-surface hosts should
-        // use `render_vello_scaled_for` so surfaces stop cross-invalidating).
         let mut tile_scenes = std::mem::take(rast.tile_scenes_mut());
         let result = self.render_vello_inner(
             &mut rast,
@@ -763,13 +553,6 @@ impl Renderer {
         result
     }
 
-    /// Like [`render_vello_scaled`](Self::render_vello_scaled) but with
-    /// per-SURFACE tile state: `surface` names one retained surface (a shell
-    /// partition texture, a canvas, one content card), and its scene diffs
-    /// only against ITS OWN previous frame. Hosts that rasterize several
-    /// surfaces through one renderer must use this — through the shared-cache
-    /// entry every call diffs against a different surface's scene, so every
-    /// tile is dirty every call (see [`Self::surface_tiles`]).
     pub fn render_vello_scaled_for(
         &self,
         surface: u64,
@@ -784,8 +567,6 @@ impl Renderer {
             .unwrap_or_else(|error| panic!("vello render_to_texture failed: {error:?}"));
     }
 
-    /// Checked rendering with per-surface retained state. Provider failures
-    /// return normally, releasing renderer/surface locks for host recovery.
     pub fn render_vello_scaled_for_checked(
         &self,
         surface: u64,
@@ -821,7 +602,6 @@ impl Renderer {
                 last_used: 0,
             });
         entry.last_used = clock;
-        // Destructure so the borrows of the two halves stay disjoint.
         let SurfaceTileState {
             tile_cache,
             tile_scenes,
@@ -864,10 +644,6 @@ impl Renderer {
         let processed = self.preprocess_filters(scene, rast, tc)?;
         let scene_to_render = processed.as_ref().unwrap_or(scene);
 
-        // Per-frame paint instrumentation. DEBUG (quiet by default; the app
-        // raises it) on the load-bearing render op; one structured event per
-        // frame with timing + the scene size. NOTE: this is a HOT per-frame
-        // path — it needs sampling later (emit every Nth frame); not added now.
         #[cfg(not(target_arch = "wasm32"))]
         use std::time::Instant;
         #[cfg(target_arch = "wasm32")]
@@ -904,21 +680,6 @@ impl Renderer {
         Ok(())
     }
 
-    /// Compose a same-device external texture directly into an
-    /// already-rendered target view.
-    ///
-    /// This is the zero-copy path for WebGL canvas / video / embedder
-    /// textures that already live on this renderer's `wgpu::Device`.
-    /// The source texture is sampled directly from `source_view` and
-    /// blended over `target_view`; unlike `insert_image_vello`, the
-    /// source texture does not need `COPY_SRC` usage and is not copied
-    /// into vello's image atlas.
-    ///
-    /// First-slice limitation: this helper is an overlay pass. It
-    /// preserves correct composition for external content that is
-    /// topmost relative to the vello-rendered scene. Fully interleaved
-    /// painter order requires splitting the scene around external
-    /// texture ops or moving this pass into the scene compositor.
     pub fn compose_external_texture(
         &self,
         source_view: &wgpu::TextureView,
@@ -965,10 +726,6 @@ impl Renderer {
             .clone()
     }
 
-    /// Encode a same-device external texture operation into a caller-owned
-    /// encoder. Graph/executor paths use this participation seam; the public
-    /// [`Self::compose_external_texture`] wrapper retains its legacy
-    /// self-submitting behavior.
     pub(crate) fn encode_external_texture(
         &self,
         source_view: &wgpu::TextureView,
@@ -1024,20 +781,6 @@ impl Renderer {
         self.wgpu_device.core.queue.submit([encoder.finish()]);
     }
 
-    /// Render one opaque tenant through a private graph task, then hand the
-    /// resulting master texture to the compositor. The tenant's physical
-    /// texture is imported as a sampled input; the initialized Vello master is
-    /// imported as the single load-preserving color output.
-    ///
-    /// A tenant inside the scene uses the same segment ordering and has the
-    /// same group and filter limitations as
-    /// [`Self::render_with_compositor_and_external_textures`].
-    /// The receipt describes the logical opaque producer boundary separately
-    /// from the caller-reported physical submission count.
-    ///
-    /// Invalid graph admission or execution panics consistently with the
-    /// existing renderer methods. Host error disposition is a later RG3b
-    /// concern.
     pub fn render_with_opaque_tenant(
         &self,
         scene: &Scene,
@@ -1062,8 +805,6 @@ impl Renderer {
             .unwrap_or_else(|error| panic!("vello filter prefix render failed: {error:?}"));
         let render_scene = processed.as_ref().unwrap_or(scene);
 
-        // Same ordering rule as `render_with_compositor_and_external_textures`:
-        // content above the tenant is painted once, after the tenant.
         let head;
         let boundary = tenant.metadata.scene_op_boundary.min(scene.ops.len());
         let segmented = processed.is_none() && boundary < scene.ops.len();
@@ -1198,13 +939,6 @@ impl Renderer {
             ),
         }
     }
-    /// Number of times the path-(b′) master-texture pool has
-    /// allocated a fresh `wgpu::Texture` over this Renderer's
-    /// lifetime. Returns `None` if `enable_vello` was false.
-    ///
-    /// Test signal: stable across consecutive `render_with_compositor`
-    /// calls at the same viewport / format; increments on resize or
-    /// format change.
     pub fn vello_master_allocations(&self) -> Option<usize> {
         #[cfg(not(feature = "classic-vello"))]
         let () = match self.unavailable {};
@@ -1213,24 +947,6 @@ impl Renderer {
         Some(rast.master_allocations())
     }
 
-    /// Roadmap A4 — return the per-phase timings captured by the
-    /// most recent `render_vello` / `render_with_compositor` /
-    /// `compose_into` call. Returns `None` if `enable_vello` was
-    /// false or no timed render has run yet.
-    ///
-    /// Spans currently captured:
-    ///
-    /// - `refresh_image_data` — Path A image cache refresh.
-    /// - `tile_invalidate` — `TileCache::invalidate(scene)`.
-    /// - `dirty_tile_rebuild` — per-dirty-tile filter + WGSL-style
-    ///   translation into per-tile vello scenes.
-    /// - `master_compose` — building the master `vello::Scene`.
-    /// - `vello_render` (only on render paths that submit to GPU)
-    ///   — `vello::Renderer::render_to_texture`.
-    /// - `master_append` (only on `compose_into`) —
-    ///   `vello::Scene::append`.
-    ///
-    /// Plus a `total` wall-clock duration on `FrameTimings` itself.
     pub fn last_frame_timings(&self) -> Option<crate::profiling::FrameTimings> {
         #[cfg(not(feature = "classic-vello"))]
         let () = match self.unavailable {};
@@ -1239,42 +955,6 @@ impl Renderer {
         rast.last_timings().cloned()
     }
 
-    /// Path (b′) entry point — render `scene` into an internal
-    /// master texture (pool-allocated by `(width, height,
-    /// master_format)` on the rasterizer), forward declare/destroy
-    /// surface lifecycle events to `compositor`, then hand the
-    /// master texture and per-surface `LayerPresent` payload to the
-    /// consumer via [`Compositor::present_frame`].
-    ///
-    /// Per-frame ordering:
-    /// 1. Render scene to internal master.
-    /// 2. Compute the surface diff against last frame's state.
-    /// 3. Emit `destroy_surface` for keys present last frame but
-    ///    absent now; emit `declare_surface` for new + bounds-
-    ///    changed keys (idempotent per the trait contract).
-    /// 4. Build per-surface `LayerPresent` with the four-source
-    ///    dirty OR (tile-intersection / absent-last-frame /
-    ///    bounds-changed) computed inline.
-    /// 5. Call `present_frame` so the consumer can blit dirty
-    ///    surface regions and route native textures to the OS.
-    /// 6. Commit the frame's surface state to the rasterizer for
-    ///    next-frame diff.
-    ///
-    /// `master_format` must match the format of the consumer-owned
-    /// destination textures: `copy_texture_to_texture` requires
-    /// identical formats. `wgpu::TextureFormat::Rgba8Unorm` is the
-    /// graphshell-shaped consumer default. See design doc §8(1) for
-    /// the BGRA-storage caveat on native-compositor paths.
-    ///
-    /// See
-    /// [`netrender-notes/2026-05-05_compositor_handoff_path_b_prime.md`](../../netrender-notes/2026-05-05_compositor_handoff_path_b_prime.md)
-    /// for the design.
-    ///
-    /// # Panics
-    ///
-    /// - If `enable_vello` was false at construction.
-    /// - If `tile_cache_size` was `None` at construction.
-    /// - If a vello render error occurs.
     pub fn render_with_compositor(
         &self,
         scene: &Scene,
@@ -1293,23 +973,6 @@ impl Renderer {
         );
     }
 
-    /// Render a scene into the compositor master texture, then blend
-    /// same-device external textures into that master before handing the
-    /// frame to the consumer compositor.
-    ///
-    /// `ExternalTextureComposite::scene_op_boundary` preserves painter
-    /// order without routing producer textures through Vello's atlas:
-    /// the ordinary scene content below the first boundary paints into the
-    /// master, each external texture composites at its boundary, and the
-    /// ordinary scene segment up to the next boundary (or the end) is drawn
-    /// once into a transparent scratch target and blended over the master.
-    /// Supply textures in nondecreasing boundary order. The default
-    /// `usize::MAX` boundary places a texture on top of all scene ops.
-    ///
-    /// A boundary inside an opacity or blend group splits the group's
-    /// composition. A filter-preprocessed scene still uses the legacy
-    /// full-scene draw followed by a suffix redraw, which can blend its
-    /// translucent foreground twice.
     pub fn render_with_compositor_and_external_textures(
         &self,
         scene: &Scene,
@@ -1330,22 +993,11 @@ impl Renderer {
         let mut rast = rast_mutex.lock().expect("vello_rasterizer lock");
         let mut tc = tc_mutex.lock().expect("tile_cache lock");
 
-        // Apply backdrop + element CSS `filter` preprocessing (same as the
-        // `render_vello` path). External-texture boundaries below still index the
-        // original `scene` (filters + interleaved external textures is a
-        // follow-up); the common no-external-texture path is unaffected.
         let processed = self
             .preprocess_filters(scene, &mut rast, &mut tc)
             .unwrap_or_else(|error| panic!("vello filter prefix render failed: {error:?}"));
         let render_scene = processed.as_ref().unwrap_or(scene);
 
-        // 1. Render the scene into the rasterizer's pool-allocated master.
-        // When an external texture interleaves, the master only receives the
-        // ops below the first one; every later segment is painted once, above
-        // its texture. Painting the whole scene here would leave translucent
-        // later content both under a translucent texture and blended twice
-        // outside it. Filter-preprocessed scenes keep the previous behavior
-        // because their ops no longer match the caller's boundaries.
         let first_boundary = external_textures
             .first()
             .map_or(scene.ops.len(), |first| first.scene_op_boundary);
@@ -1388,7 +1040,6 @@ impl Renderer {
                     continue;
                 }
 
-                // Ops between this texture and the next one (or the end).
                 let tail_scene = if segmented {
                     let end = external_textures
                         .get(index + 1)
@@ -1431,14 +1082,8 @@ impl Renderer {
             }
         }
 
-        // 2. Diff surface lifecycle against last frame.
         let (declares, destroys) = rast.diff_compositor_surfaces(scene);
 
-        // 3. Forward lifecycle events. Destroys first so consumer can
-        // free old destination textures before any new declares
-        // potentially reuse keys (re-declare with same key after
-        // destroy is a valid pattern, though the diff doesn't currently
-        // emit that case — declares only fire when bounds differ).
         for key in &destroys {
             compositor.destroy_surface(*key);
         }
@@ -1446,12 +1091,8 @@ impl Renderer {
             compositor.declare_surface(*key, *bounds);
         }
 
-        // 4. Build LayerPresent vec.
         let layers = rast.build_layer_presents_for_frame(scene, &tc, segmented);
 
-        // 5. Hand off. Re-borrow master + handles after lifecycle calls
-        // (which used &self) so the &mut self borrow for the present
-        // payload is fresh.
         let master_texture = rast
             .master_texture()
             .expect("master_pool guaranteed by render_to_internal_master above");
@@ -1462,7 +1103,6 @@ impl Renderer {
             layers: &layers,
         });
 
-        // 6. Persist surface state for next frame.
         rast.commit_compositor_frame(scene, segmented);
     }
 }
@@ -1725,10 +1365,6 @@ mod tests {
         scene.pop_layer();
         scene.pop_layer();
 
-        // The same scene can be rendered before a producer is available. Its
-        // SceneImage key does not change when the host registers it later, so
-        // registration must invalidate the cache rather than trusting the old
-        // tile hash.
         let (unresolved_output, unresolved_view) = target(&handles.device, 16, 16);
         renderer.render_vello_scaled(
             &scene,
@@ -1890,16 +1526,6 @@ mod tests {
 #[derive(Debug)]
 pub enum RendererError {
     WgpuFeaturesMissing(wgpu::Features),
-    /// `NetrenderOptions::enable_vello = true` requires
-    /// `tile_cache_size = Some(_)`. The vello rasterizer holds the
-    /// per-tile `vello::Scene` cache against the tile cache's
-    /// coords; without a tile cache there's nothing for it to cache
-    /// against.
     VelloRequiresTileCache,
-    /// `vello::Renderer` construction failed during
-    /// `create_netrender_instance`. The wrapped string is vello's
-    /// error formatted via `{:?}` (vello::Error doesn't implement
-    /// `std::error::Error` in 0.8 — the string is informational
-    /// only).
     VelloInit(String),
 }

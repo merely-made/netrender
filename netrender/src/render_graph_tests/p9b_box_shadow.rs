@@ -1,11 +1,3 @@
-// Copyright 2026 Mark Alan Boykin
-// This Source Code Form is subject to the terms of the Mozilla Public
-// License, v. 2.0. If a copy of the MPL was not distributed with this
-// file, You can obtain one at https://mozilla.org/MPL/2.0/.
-// SPDX-License-Identifier: MPL-2.0
-
-//! Phase 9B receipt — typed-plan box-shadow mask chain.
-
 use super::{make_renderer, pixel, render_box_shadow_mask, render_to_bytes};
 use crate::{ImageKey, NO_CLIP, Scene};
 

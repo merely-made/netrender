@@ -1,5 +1,3 @@
-// Copyright 2026 Mark Alan Boykin
-// SPDX-License-Identifier: MPL-2.0
 #![cfg(any(feature = "vello-cpu", feature = "classic-vello"))]
 
 use netrender::{Scene, SceneOp, SceneClip, SceneLayer, Transform, ImageData, FontBlob, Glyph, NO_CLIP};
@@ -17,7 +15,6 @@ fn scene(t: Transform) -> Scene {
     let mut s = Scene::new(DIM, DIM);
     let id = s.push_transform(t);
     s.push_rect_transformed(16., 12., 112., 64., [1., 0., 0., 1.], id);
-    // Exercise a user image at the preferred transient key.
     let key = 0x4000_0000_0000_0000;
     s.set_image_source(key, ImageData::from_bytes(2, 2, [0, 255, 0, 255].repeat(4)));
     s.push_image_full(
@@ -93,8 +90,6 @@ fn check(mut render: impl FnMut(&Scene) -> Vec<u8>) {
     let clipped = render(&s);
     assert_eq!(px(&clipped, 26, 30)[3], 0);
     assert!(px(&clipped, 44, 24)[1] > 235);
-    // Two separate planes, each carrying a different device-space clip,
-    // underneath a half-alpha layer. Exactly one application of alpha.
     let mut layers = scene(transform());
     layers.ops.pop();
     let SceneOp::Image(ref mut image) = layers.ops[1] else {
@@ -134,7 +129,6 @@ fn check(mut render: impl FnMut(&Scene) -> Vec<u8>) {
         px(&horizon, 100, 80)[0] > 235,
         "crossing must paint up to the viewport"
     );
-    // The negative control also checks retained-frame invalidation.
     let flat = render(&scene(Transform::IDENTITY));
     assert!(px(&flat, 86, 32)[1] > 235);
     assert_eq!(px(&flat, 44, 24)[1], 0);

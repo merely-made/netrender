@@ -1,9 +1,3 @@
-// Copyright 2026 Mark Alan Boykin
-// SPDX-License-Identifier: MPL-2.0
-
-//! Pixel checks for captured Livery borders. The captures' font payloads were
-//! elided, so isolate their unchanged border commands for replay.
-
 use netrender::{boot, create_netrender_instance, ColorLoad, NetrenderOptions, Renderer, Scene};
 use paint_list_api::specs::{TransformKind, TransformSpec};
 use paint_list_api::{
@@ -62,8 +56,6 @@ fn captured_border() -> PaintEnvelope {
     envelope.commands = vec![PaintCmd::DrawBorder(card.clone())];
     envelope.fonts.clear();
     envelope.images.clear();
-    // The captured viewport clips the final eight pixels of this border.
-    // Widen only the replay target to inspect the whole captured geometry.
     envelope.viewport = DeviceIntSize::new(WIDTH as i32, HEIGHT as i32);
     envelope
 }
@@ -174,7 +166,6 @@ fn assert_border_pixels(bytes: &[u8], dx: usize, dy: usize) {
     assert_eq!(alpha(160, 112), 255, "outer bottom row");
     assert_eq!(alpha(160, 113), 0, "outside bottom edge");
     let blue = at(16, 8);
-    // Opaque #3355aa from the producer CSS; both renderers return RGBA8.
     for (actual, expected) in blue.iter().copied().zip([51u8, 85, 170, 255]) {
         assert!(actual.abs_diff(expected) <= 2, "border color: {blue:?}");
     }
@@ -369,11 +360,6 @@ fn captured_solid_border_retains_the_same_pixels_as_flat_translation() {
     placed.place_fragment(id, netrender::scene::Transform::IDENTITY);
     let retained_pixels = render_bytes(&retained_renderer, &handles, &placed);
     assert_border_pixels(&retained_pixels, 0, 0);
-    // Vello stores straight RGBA. Its fine.wgsl output divides RGB by
-    // max(alpha, 1e-6); tiny coverage can quantize alpha to zero while
-    // leaving different RGB under the transparent pixel. The flat tile
-    // path and retained master path have different clip composition, so
-    // compare every alpha and every RGB byte with nonzero alpha.
     eprintln!(
         "flat/retained: {}",
         pixel_diff(&flat_pixels, &retained_pixels)

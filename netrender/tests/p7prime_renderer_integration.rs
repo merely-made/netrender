@@ -1,21 +1,3 @@
-// Copyright 2026 Mark Alan Boykin
-// This Source Code Form is subject to the terms of the Mozilla Public
-// License, v. 2.0. If a copy of the MPL was not distributed with this
-// file, You can obtain one at https://mozilla.org/MPL/2.0/.
-// SPDX-License-Identifier: MPL-2.0
-
-//! Phase 7' integration receipts — `Renderer::render_vello`.
-//!
-//! These tests prove the end-to-end wiring: constructing a
-//! `Renderer` with `enable_vello: true` and `tile_cache_size:
-//! Some(_)`, then calling `render_vello(&scene, &target_view)` to
-//! drive the full vello pipeline through the public Renderer API.
-//!
-//! The receipts re-green the same simple p2 oracles that
-//! `p1prime_oracle_regreen.rs` already exercises against the bare
-//! `scene_to_vello` translator — but here the path goes through
-//! `create_netrender_instance` + `Renderer::render_vello`, the
-//! shape an embedder would use.
 #![cfg(feature = "classic-vello")]
 
 use std::path::{Path, PathBuf};
@@ -123,8 +105,6 @@ fn render_through_renderer(scene: &Scene) -> Vec<u8> {
     renderer.wgpu_device.read_rgba8_texture(&target, DIM, DIM)
 }
 
-/// Full-canvas opaque red rect, byte-exact match against the
-/// existing batched-pipeline oracle.
 #[test]
 fn p7prime_renderer_p2_01_solid_red() {
     let mut scene = Scene::new(DIM, DIM);
@@ -133,7 +113,6 @@ fn p7prime_renderer_p2_01_solid_red() {
     assert_matches_oracle("p2_01_solid_red", &actual);
 }
 
-/// Red full-canvas with a 128×128 blue overlay.
 #[test]
 fn p7prime_renderer_p2_04_blue_over_red() {
     let mut scene = Scene::new(DIM, DIM);
@@ -143,10 +122,6 @@ fn p7prime_renderer_p2_04_blue_over_red() {
     assert_matches_oracle("p2_04_blue_over_red", &actual);
 }
 
-/// Four-quadrants. Tile boundaries fall ON the rect boundaries
-/// (256 / 64 = 4 tiles per side; rects are at multiples of 128 = 2
-/// tiles). Per-tile clip layers correctly preserve the painter
-/// order and rect colors.
 #[test]
 fn p7prime_renderer_p2_05_four_quadrants() {
     let mut scene = Scene::new(DIM, DIM);
@@ -158,10 +133,6 @@ fn p7prime_renderer_p2_05_four_quadrants() {
     assert_matches_oracle("p2_05_four_quadrants", &actual);
 }
 
-/// Two-frame test: render, then render again with the same scene.
-/// Second frame must match first frame byte-exactly AND report 0
-/// dirty tiles (the rasterizer is reused across frames via the
-/// shared tile cache).
 #[test]
 fn p7prime_renderer_two_frames_share_state() {
     let handles = boot().expect("wgpu boot");
@@ -189,8 +160,6 @@ fn p7prime_renderer_two_frames_share_state() {
 
     assert_eq!(bytes_a, bytes_b, "second-frame output must match first");
 
-    // Confirm the tile cache shared across the two render_vello
-    // calls reported zero dirty tiles on the second frame.
     assert_eq!(
         renderer.vello_last_dirty_count(),
         Some(0),

@@ -1,9 +1,3 @@
-// Copyright 2026 Mark Alan Boykin
-// This Source Code Form is subject to the terms of the Mozilla Public
-// License, v. 2.0. If a copy of the MPL was not distributed with this
-// file, You can obtain one at https://mozilla.org/MPL/2.0/.
-// SPDX-License-Identifier: MPL-2.0
-
 use super::*;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -67,8 +61,6 @@ impl ImageState {
         let mut sources = self.sources.clone();
         for (key, source) in changes {
             image_bytes(key, source, self.max_dimension)?;
-            // Capture serde can reconstruct arbitrary blob ids. Do not let a
-            // changed payload masquerade as a cache hit for the same identity.
             if let Some(old) = sources.get(&key) {
                 if old.data.id() == source.data.id() && old.data.as_ref() != source.data.as_ref() {
                     return Err(SparseSessionError::InvalidImage {
@@ -293,8 +285,6 @@ impl ImageState {
             if self.cache.contains_key(key) {
                 continue;
             }
-            // Allocate through Pixmap rather than casting caller-owned Vec
-            // storage (upstream from_parts requires capacity divisible by 4).
             let mut pixmap = Pixmap::new(key.width(), key.height());
             let tint = key.tint.map(f32::from_bits);
             for row in 0..key.height() as usize {

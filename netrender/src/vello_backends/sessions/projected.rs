@@ -1,8 +1,3 @@
-// Copyright 2026 Mark Alan Boykin
-// SPDX-License-Identifier: MPL-2.0
-
-//! Projected runs share the original frame's resource and text plans. The
-//! generated image is a transient paint, never a replacement user source.
 use super::*;
 use crate::projection::frame::{Frame, Surface};
 
@@ -26,8 +21,6 @@ pub(super) fn prepare(
         .iter()
         .any(|t| t.plane().needs_projection())
     {
-        // Check the caller's original layer depth, curve budget, device clips,
-        // glyphs and image parameters before any geometry is expanded.
         super::super::validate_scene_operations(backend, scene, true)?;
         validate::before_projection(scene, limits)?;
     }
@@ -48,7 +41,6 @@ pub(super) fn prepare(
             budget("plane pixels", pixels, limits.max_viewport_pixels)?;
             bytes = bytes.saturating_add(pixels.saturating_mul(4));
         }
-        // The local glyph run can be larger than its projected viewport.
         frame.local.viewport_width = frame.local.viewport_width.max(run.size[0]);
         frame.local.viewport_height = frame.local.viewport_height.max(run.size[1]);
     }
@@ -291,8 +283,6 @@ impl HybridSession {
         if !packets.is_empty() {
             let pipeline = self.projection_pipeline.get_or_init(|| gpu::pipeline(device));
             for (id, size, out, local) in packets {
-                // Sparse uploads shared buffers via queue writes: submit
-                // this isolated packet before recording another into them.
                 let input = gpu::texture(device, size, wgpu::TextureUsages::RENDER_ATTACHMENT);
                 let mut commands = device.create_command_encoder(&Default::default());
                 draw(&local, &mut commands, &input, &bindings)?;

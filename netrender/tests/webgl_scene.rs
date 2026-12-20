@@ -1,8 +1,3 @@
-// Copyright 2026 Mark Alan Boykin
-// SPDX-License-Identifier: MPL-2.0
-
-//! Host-independent admission for the browser sparse realization.
-//! Runtime pixel/cache/generation qualification belongs to the browser fixture.
 use netrender::{Scene, SceneLayer, SceneFilter, SceneOp};
 use netrender::vello_backends::{VelloBackend, validate_scene_for_backend};
 

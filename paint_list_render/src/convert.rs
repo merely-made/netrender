@@ -1,12 +1,3 @@
-// Copyright 2026 Mark Alan Boykin
-// This Source Code Form is subject to the terms of the Mozilla Public
-// License, v. 2.0. If a copy of the MPL was not distributed with this
-// file, You can obtain one at https://mozilla.org/MPL/2.0/.
-// SPDX-License-Identifier: MPL-2.0
-
-//! Scalar / colour / transform / path converters from `paint_list_api`
-//! vocabulary to netrender primitives.
-
 use netrender::{
     GradientStop as NrGradientStop, SceneBlendMode, ScenePath, SceneStrokeCap, SceneStrokeJoin,
     Transform,
@@ -18,12 +9,6 @@ pub(crate) fn rect_corners(rect: &paint_list_api::LayoutRect) -> (f32, f32, f32,
 }
 
 pub(crate) fn color_to_array(color: &ColorF) -> [f32; 4] {
-    // ColorF is unpremultiplied; every netrender scene color field is
-    // premultiplied, and every consumer unpremultiplies on the way to a
-    // brush. Copying straight through made the round trip a divide by
-    // alpha, which over-brightened every translucent fill toward white
-    // while leaving opaque content untouched -- invisible in a mostly
-    // opaque DOM, glaring in a 35%-alpha HUD cell.
     [
         color.r * color.a,
         color.g * color.a,
@@ -33,9 +18,6 @@ pub(crate) fn color_to_array(color: &ColorF) -> [f32; 4] {
 }
 
 pub(crate) fn layout_transform_to_scene(t: &paint_list_api::LayoutTransform) -> Transform {
-    // PaintCmd carries `Transform3D` (4x4 column-major in euclid's
-    // m11..m44 naming); netrender's `Transform.m` is also 4x4
-    // column-major. Project field-by-field.
     Transform {
         m: [
             t.m11, t.m12, t.m13, t.m14, t.m21, t.m22, t.m23, t.m24, t.m31, t.m32, t.m33, t.m34,
@@ -53,9 +35,6 @@ pub(crate) fn mix_blend_mode_to_scene(mode: paint_list_api::MixBlendMode) -> Sce
         M::Overlay => SceneBlendMode::Overlay,
         M::Darken => SceneBlendMode::Darken,
         M::Lighten => SceneBlendMode::Lighten,
-        // netrender's enum is the small CSS-canonical set; the
-        // higher-fidelity modes (ColorDodge/ColorBurn/HardLight/etc.)
-        // fall back to Normal until netrender grows full coverage.
         _ => SceneBlendMode::Normal,
     }
 }
@@ -70,7 +49,6 @@ pub(crate) fn gradient_stops(stops: &[paint_list_api::GradientStop]) -> Vec<NrGr
         .collect()
 }
 
-/// Map the vocabulary line cap to netrender's. 1:1.
 pub(crate) fn stroke_cap_to_scene(c: ple::StrokeCap) -> SceneStrokeCap {
     match c {
         ple::StrokeCap::Butt => SceneStrokeCap::Butt,
@@ -79,7 +57,6 @@ pub(crate) fn stroke_cap_to_scene(c: ple::StrokeCap) -> SceneStrokeCap {
     }
 }
 
-/// Map the vocabulary line join to netrender's. 1:1.
 pub(crate) fn stroke_join_to_scene(j: ple::StrokeJoin) -> SceneStrokeJoin {
     match j {
         ple::StrokeJoin::Bevel => SceneStrokeJoin::Bevel,
@@ -88,8 +65,6 @@ pub(crate) fn stroke_join_to_scene(j: ple::StrokeJoin) -> SceneStrokeJoin {
     }
 }
 
-/// Split an optional `DashPattern` into netrender's `(intervals, offset)` shape;
-/// `None` → solid (empty intervals).
 pub(crate) fn dash_to_scene(dash: &Option<ple::DashPattern>) -> (Vec<f32>, f32) {
     match dash {
         Some(d) => (d.intervals.clone(), d.offset),
@@ -97,8 +72,6 @@ pub(crate) fn dash_to_scene(dash: &Option<ple::DashPattern>) -> (Vec<f32>, f32) 
     }
 }
 
-/// Rebuild a `netrender::ScenePath` from the serializable `PathData` command
-/// sequence (the shape `DrawStroke` / `DrawPath` carry). 1:1 verb mapping.
 pub(crate) fn path_data_to_scene_path(pd: &ple::PathData) -> ScenePath {
     use ple::PathCommand as C;
     let mut p = ScenePath::with_capacity(pd.commands.len());

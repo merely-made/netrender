@@ -1,12 +1,3 @@
-// Copyright 2026 Mark Alan Boykin
-// This Source Code Form is subject to the terms of the Mozilla Public
-// License, v. 2.0. If a copy of the MPL was not distributed with this
-// file, You can obtain one at https://mozilla.org/MPL/2.0/.
-// SPDX-License-Identifier: MPL-2.0
-
-//! Geometry op emitters: rects, glyph runs, paths/shapes, strokes, and layer
-//! pushes (plus their stroke-style / path helpers). See [`super`].
-
 use peniko::kurbo::{Cap, Join, Point, Rect, RoundedRect, RoundedRectRadii, Stroke};
 use peniko::{self, Fill, FontData};
 
@@ -16,7 +7,6 @@ use crate::scene::{
 };
 
 use super::{build_bez_path, push_clip_layer, transform_to_affine, unpremultiply_color};
-/// Map a netrender [`SceneStrokeCap`] to a kurbo [`Cap`].
 fn map_stroke_cap(c: SceneStrokeCap) -> Cap {
     match c {
         SceneStrokeCap::Butt => Cap::Butt,
@@ -25,7 +15,6 @@ fn map_stroke_cap(c: SceneStrokeCap) -> Cap {
     }
 }
 
-/// Map a netrender [`SceneStrokeJoin`] to a kurbo [`Join`].
 fn map_stroke_join(j: SceneStrokeJoin) -> Join {
     match j {
         SceneStrokeJoin::Bevel => Join::Bevel,
@@ -34,10 +23,6 @@ fn map_stroke_join(j: SceneStrokeJoin) -> Join {
     }
 }
 
-/// Roadmap C3 — Map a netrender (`SceneBlendMode`, `SceneCompose`)
-/// pair to a vello [`BlendMode`]. The previous standalone
-/// `map_blend_mode(SceneBlendMode)` is now an `SrcOver` shortcut
-/// inlined at use sites.
 fn map_layer_blend(b: SceneBlendMode, c: crate::scene::SceneCompose) -> peniko::BlendMode {
     let mix = match b {
         SceneBlendMode::Normal => peniko::Mix::Normal,
@@ -54,9 +39,6 @@ fn map_layer_blend(b: SceneBlendMode, c: crate::scene::SceneCompose) -> peniko::
     };
     peniko::BlendMode::new(mix, compose)
 }
-
-/// Translate a netrender [`Scene`] into a [`vello::Scene`] suitable
-/// for [`vello::Renderer::render_to_texture`].
 
 pub(super) fn emit_rect(vscene: &mut vello::Scene, rect: &SceneRect, transforms: &[Transform]) {
     let affine = transform_to_affine(&transforms[rect.transform_id as usize]);
@@ -89,9 +71,6 @@ pub(super) fn emit_glyph_run(
         return;
     }
     let blob = &fonts[run.font_id as usize];
-    // `FontBlob.data` is already a `peniko::Blob<u8>` with a stable
-    // id across frames (post-FontBlob unification); cloning it is
-    // an Arc bump + id copy, not a fresh atlas slot.
     let font_data = FontData {
         data: blob.data.clone(),
         index: blob.index,
@@ -147,9 +126,6 @@ pub(super) fn emit_glyph_run(
     } else {
         None
     };
-    // Cache control-point bounds per glyph within this run and tile. They come
-    // from the actual unhinted outline, not the font's potentially incorrect
-    // glyf header bounding box.
     let mut bounds_cache = std::collections::HashMap::<u32, Option<[f32; 4]>>::new();
     let glyphs_iter = run
         .glyphs
@@ -209,8 +185,6 @@ pub(super) fn emit_glyph_run(
             if !extent.iter().all(|v| v.is_finite()) {
                 return true;
             }
-            // One physical pixel covers antialiasing across the tile edge; the
-            // second also absorbs floating-point conversion and quantization.
             let margin =
                 2.0 / scale as f64 + extent.iter().fold(0.0_f64, |m, v| m.max(v.abs())) * 1e-6;
             !(extent[2] + margin < rect[0] as f64
@@ -224,10 +198,6 @@ pub(super) fn emit_glyph_run(
             y: g.y,
         });
 
-    // Roadmap C4 — variable-font axis values. When non-empty,
-    // resolve user-space settings to normalized coords via skrifa
-    // and pass to vello via `normalized_coords`. Empty axis values
-    // (the common case) keep the font at its default location.
     let normalized_coords: Vec<vello::NormalizedCoord> = if run.font_axis_values.is_empty() {
         Vec::new()
     } else {
@@ -249,12 +219,6 @@ pub(super) fn emit_glyph_run(
     }
 }
 
-/// Roadmap C4 — convert user-space variable-font axis settings to
-/// the normalized i16 coords vello consumes. Reads the font's axis
-/// table via skrifa; tags that don't match an axis are silently
-/// ignored (matches skrifa's `location_to_slice` semantics).
-/// Returns an empty Vec on font-parse failure (caller treats this
-/// as "default location").
 fn compute_normalized_coords(
     blob: &FontBlob,
     user_settings: &[(crate::scene::SceneFontAxisTag, f32)],
@@ -267,14 +231,10 @@ fn compute_normalized_coords(
     if axes.len() == 0 {
         return Vec::new();
     }
-    // Build (&str, f32) tuples for skrifa. ASCII tag bytes only;
-    // non-UTF-8 tag bytes (consumer error) are skipped.
     let settings: Vec<(&str, f32)> = user_settings
         .iter()
         .filter_map(|(tag, value)| std::str::from_utf8(tag).ok().map(|s| (s, *value)))
         .collect();
-    // skrifa returns coords as F2Dot14; vello wants raw i16 of the
-    // same fixed-point representation. F2Dot14 wraps i16 directly.
     axes.location(settings)
         .coords()
         .iter()
@@ -301,7 +261,7 @@ pub(super) fn emit_box_shadow(
 
 pub(super) fn emit_shape(vscene: &mut vello::Scene, shape: &SceneShape, transforms: &[Transform]) {
     if shape.fill_color.is_none() && shape.stroke.is_none() {
-        return; // Nothing to paint.
+        return;
     }
     let bp = build_bez_path(&shape.path);
     let affine = transform_to_affine(&transforms[shape.transform_id as usize]);
@@ -316,7 +276,6 @@ pub(super) fn emit_shape(vscene: &mut vello::Scene, shape: &SceneShape, transfor
         vscene.fill(Fill::NonZero, affine, fill, None, &bp);
     }
     if let Some(stroke) = &shape.stroke {
-        // Same cap / join / dash application as `emit_stroke` (rect strokes).
         let mut style = Stroke::new(stroke.width as f64)
             .with_caps(map_stroke_cap(stroke.cap))
             .with_join(map_stroke_join(stroke.join));
@@ -348,7 +307,6 @@ pub(super) fn emit_stroke(
         stroke.y1 as f64,
     );
     let color = unpremultiply_color(stroke.color);
-    // Roadmap C1 — apply cap / join / dash decorations.
     let mut style = Stroke::new(stroke.stroke_width as f64)
         .with_caps(map_stroke_cap(stroke.cap))
         .with_join(map_stroke_join(stroke.join));
@@ -385,9 +343,6 @@ pub(super) fn emit_stroke(
     }
 }
 
-/// Phase 12b' — emit a `vscene.push_layer` for a [`SceneLayer`] op.
-/// The matching `pop_layer` is emitted by the `SceneOp::PopLayer`
-/// arm of `scene_to_vello_with_overrides`.
 pub(crate) fn emit_push_layer(
     vscene: &mut vello::Scene,
     layer: &SceneLayer,
@@ -395,18 +350,12 @@ pub(crate) fn emit_push_layer(
     viewport_width: u32,
     viewport_height: u32,
 ) {
-    // Roadmap C3 — thread the layer's compose mode through so
-    // alpha-mask layers (`SceneCompose::DestIn`) get their special
-    // composite at pop time.
     let blend = map_layer_blend(layer.blend_mode, layer.compose);
     let alpha = layer.alpha.clamp(0.0, 1.0);
     let world = transform_to_affine(&transforms[layer.transform_id as usize]);
 
     match &layer.clip {
         SceneClip::None => {
-            // No clip → use the viewport rect so vello has a shape
-            // to clip against; the layer is logically unbounded but
-            // pixels outside the viewport never get sampled anyway.
             let viewport = Rect::new(0.0, 0.0, viewport_width as f64, viewport_height as f64);
             vscene.push_layer(Fill::NonZero, blend, alpha, world, &viewport);
         }
@@ -433,8 +382,6 @@ pub(crate) fn emit_push_layer(
             }
         }
         SceneClip::Path(path) => {
-            // Phase 9b' — arbitrary `kurbo::BezPath` clip. Same
-            // path-build pipeline as `SceneShape`.
             let bez = build_bez_path(path);
             vscene.push_layer(Fill::NonZero, blend, alpha, world, &bez);
         }

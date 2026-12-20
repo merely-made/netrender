@@ -1,17 +1,3 @@
-// Copyright 2026 Mark Alan Boykin
-// This Source Code Form is subject to the terms of the Mozilla Public
-// License, v. 2.0. If a copy of the MPL was not distributed with this
-// file, You can obtain one at https://mozilla.org/MPL/2.0/.
-// SPDX-License-Identifier: MPL-2.0
-
-//! RG2c's first renderer-owned combined-effect decomposition.
-//!
-//! This is intentionally narrower than the existing Classic preprocessor. It
-//! admits one outermost, trailing, normal source-over layer with an identity
-//! transform and a sharp rectangular clip. That bounded shape is enough to
-//! prove a real backend-neutral fork/join without implying that arbitrary CSS
-//! effect DAGs have been lowered.
-
 use std::sync::Arc;
 
 use crate::filter::{blur_pass_callback, color_matrix_callback, make_bilinear_sampler};

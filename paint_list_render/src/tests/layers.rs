@@ -1,13 +1,5 @@
-// Copyright 2026 Mark Alan Boykin
-// This Source Code Form is subject to the terms of the Mozilla Public
-// License, v. 2.0. If a copy of the MPL was not distributed with this
-// file, You can obtain one at https://mozilla.org/MPL/2.0/.
-// SPDX-License-Identifier: MPL-2.0
-
 use super::*;
 
-/// `DrawStroke` (the orrery's edge primitive — a straight or routed polyline)
-/// lowers to one stroked `SceneShape`, so edges render. (Was warn-skipped.)
 #[test]
 fn draw_stroke_emits_stroked_scene_shape() {
     use paint_list_api::{LayoutPoint, PathCommand, PathData, StrokeCap, StrokeItem, StrokeJoin};
@@ -43,9 +35,6 @@ fn draw_stroke_emits_stroked_scene_shape() {
     assert_eq!(stroked, 1, "DrawStroke lowers to one stroked SceneShape");
 }
 
-/// A `DrawStroke` with round cap / join and a dash pattern carries those
-/// decorations onto the lowered `ScenePathStroke` (not just color + width), so a
-/// dashed, round-capped widget stroke renders instead of a solid butt one.
 #[test]
 fn draw_stroke_carries_cap_join_dash() {
     use paint_list_api::{
@@ -113,8 +102,6 @@ fn push_pop_layer_emits_layer_pair() {
 
 #[test]
 fn push_layer_carries_filter_chain() {
-    // CSS `filter` lands on `SceneLayer::filters` (the layer's own output
-    // chain); `opacity()` in the chain folds into the layer alpha instead.
     let list = list_with(
         DeviceIntSize::new(800, 600),
         vec![
@@ -147,9 +134,6 @@ fn push_layer_carries_filter_chain() {
 
 #[test]
 fn push_transform_adds_palette_entry_and_positions_child_ops() {
-    // PushTransform is a coordinate-space change, NOT a compositing
-    // layer: it adds a transform palette entry and threads the id
-    // onto child ops, but emits no PushLayer/PopLayer.
     let list = list_with(
         DeviceIntSize::new(800, 600),
         vec![
@@ -171,24 +155,20 @@ fn push_transform_adds_palette_entry_and_positions_child_ops() {
         ],
     );
     let scene = translate_paint_list(&list).expect("translate paint list");
-    // One transform palette entry beyond identity (index 1).
     assert!(
         scene.transforms.len() >= 2,
         "transforms: {:?}",
         scene.transforms
     );
-    // No layers — just the rect.
     assert_eq!(scene.ops.len(), 1);
     let rect = match &scene.ops[0] {
         netrender::SceneOp::Rect(r) => r,
         other => panic!("expected Rect, got {other:?}"),
     };
-    // The rect picks up the pushed transform (non-zero id).
     assert!(
         rect.transform_id > 0,
         "rect should carry the pushed transform id"
     );
-    // That transform translates by the origin (10, 20).
     let t = &scene.transforms[rect.transform_id as usize];
     assert_eq!(t.m[12], 10.0, "tx");
     assert_eq!(t.m[13], 20.0, "ty");
@@ -196,8 +176,6 @@ fn push_transform_adds_palette_entry_and_positions_child_ops() {
 
 #[test]
 fn nested_transforms_compose() {
-    // Outer translate(10, 20), inner translate(5, 5) → a rect
-    // inside both should resolve to translate(15, 25).
     let list = list_with(
         DeviceIntSize::new(800, 600),
         vec![

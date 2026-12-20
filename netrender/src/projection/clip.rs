@@ -1,6 +1,3 @@
-// Copyright 2026 Mark Alan Boykin
-// SPDX-License-Identifier: MPL-2.0
-
 use crate::scene::{path_geometry::build_bez_path, PathOp, SceneClip, ScenePath, Transform};
 use peniko::kurbo::{flatten, PathEl, Rect, RoundedRect, RoundedRectRadii, Shape};
 
@@ -15,8 +12,6 @@ pub(super) fn project(clip: &SceneClip, t: &Transform, viewport: [f32; 4]) -> Sc
                 .to_path(0.05)
         }
     };
-    // A projected cubic is rational. Flatten each subpath before clipping
-    // and keep the original winding (including holes).
     let mut projected = ScenePath::new();
     let mut finish = |points: &mut Vec<[f32; 2]>| {
         let polygon = t.plane().project_polygon(points, viewport);

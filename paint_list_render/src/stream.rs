@@ -1,26 +1,5 @@
 use super::*;
 
-/// Stream-form: take a viewport and a flat `PaintCmd` slice.
-///
-/// ## Transform model
-///
-/// netrender does *not* cascade a layer's transform to the ops drawn
-/// inside it — every `SceneOp` carries its own `transform_id` and the
-/// rasterizer resolves it directly (`vello_rasterizer.rs` indexes
-/// `transforms[op.transform_id]` per op). So the compositor-coord
-/// model (`PushTransform` opens a coordinate space; `Draw*` items emit
-/// in local coords) only works if the translator threads the active
-/// composed transform onto every op.
-///
-/// This function maintains a `transform_stack`: each `PushTransform`
-/// composes its `(origin, transform)` with the parent (matrix-multiply,
-/// parent ∘ local), pushes the result into `scene.transforms`, and
-/// pushes the new id onto the stack. `PopTransform` pops. Every `Draw*`
-/// op reads the stack top (`current_transform_id`, 0 = identity) and
-/// passes it to the `*_transformed` / `*_full` Scene builder. A
-/// `PushTransform` does *not* open a `SceneLayer` — a coordinate-space
-/// change isn't a compositing group, and pushing a transformed layer
-/// would distort the layer's own clip geometry.
 pub fn translate_paint_cmd_stream(
     viewport: paint_list_api::DeviceIntSize,
     commands: &[PaintCmd],
@@ -37,8 +16,6 @@ pub(super) fn translate_stream(
     images: &[ImageResource],
     mode: TranslationMode,
 ) -> Result<TranslatedDisplayList, TranslationError> {
-    // Admit the whole command stream before creating a scene or registering
-    // resources. A later unsupported border cannot leave a partial scene.
     preflight_backdrop(viewport, commands, mode == TranslationMode::Live)?;
     preflight_borders(commands, images, mode)?;
     let viewport_w = viewport.width.max(0) as u32;
@@ -46,31 +23,20 @@ pub(super) fn translate_stream(
     let mut scene = Scene::new(viewport_w, viewport_h);
     let mut external_textures = Vec::new();
     let mut box_shadow_masks: Vec<BoxShadowMaskRequest> = Vec::new();
-    // Square mask side covering the whole scene; shadow boxes are drawn
-    // at their absolute coords inside it.
     let mask_dim = viewport_w.max(viewport_h).max(1);
-    // Register fonts + images up-front so DrawText / DrawImage can
-    // resolve their keys to scene-side ids.
     let font_map = register_fonts(&mut scene, fonts);
     let image_map = register_images(&mut scene, images);
-    // Native pixel size per image key — needed to turn a DrawRepeatingImage's
-    // CSS `stretch_size` (the resolved background-size tile, in scene px) into
-    // the per-axis brush scale `stretch_size / native`.
     let image_dims: HashMap<ImageKey, (u32, u32)> = images
         .iter()
         .map(|ir| (ir.key, (ir.width, ir.height)))
         .collect();
-    // Composed transform ids; top = active coordinate space. Empty
-    // means identity (transform_id 0).
     let mut transform_stack: Vec<u32> = Vec::new();
 
     for cmd in commands {
         let tid = transform_stack.last().copied().unwrap_or(0);
         match cmd {
-            // ----- Compositor primitives ---------------------------------
             PaintCmd::PushClip(spec) => emit_push_clip(&mut scene, spec, tid),
             PaintCmd::PopClip => {
-                // Clips ride on layers in netrender's model; PushClip pairs with PopLayer.
                 scene.pop_layer();
             }
             PaintCmd::PushTransform(spec) => {
@@ -85,9 +51,6 @@ pub(super) fn translate_stream(
                 };
                 scene.transforms.push(composed);
                 transform_stack.push((scene.transforms.len() - 1) as u32);
-                // `spec.kind` (Standard / Preserve3D / Perspective) is
-                // recorded for future stack-state handling; netrender
-                // treats the transform as opaque math regardless.
                 let _ = spec.kind;
             }
             PaintCmd::PopTransform => {
@@ -109,17 +72,11 @@ pub(super) fn translate_stream(
                 scene.pop_layer();
             }
 
-            // ----- Paint primitives --------------------------------------
             PaintCmd::DrawRect(r) => {
                 let (x0, y0, x1, y1) = rect_corners(&r.placement.bounds);
                 scene.push_rect_transformed(x0, y0, x1, y1, color_to_array(&r.color), tid);
             }
             PaintCmd::DrawStroke(s) => {
-                // Lower to netrender's arbitrary-path primitive (`SceneShape`),
-                // stroke-only. This is the orrery's edge path (straight or routed
-                // polyline). `ScenePathStroke` is `{color, width}` today, so
-                // cap/join/dash (`s.cap`/`s.join`/`s.dash`) are not yet honored —
-                // a solid butt stroke. Empty paths produce an empty shape (no-op).
                 let (dash_pattern, dash_offset) = dash_to_scene(&s.dash);
                 scene.push_shape(SceneShape {
                     path: path_data_to_scene_path(&s.path),
@@ -138,17 +95,10 @@ pub(super) fn translate_stream(
                 });
             }
             PaintCmd::DrawLine(line) => {
-                // First-cut: emit a solid rect spanning the line's
-                // local bounds. Decorated styles (wavy/dotted/dashed)
-                // need stroke variants.
                 let (x0, y0, x1, y1) = rect_corners(&line.placement.bounds);
                 scene.push_rect_transformed(x0, y0, x1, y1, color_to_array(&line.color), tid);
             }
             PaintCmd::DrawPath(p) => {
-                // Lower to `SceneShape`, carrying whichever of fill / stroke is
-                // set (CSS / SVG "filled then stroked"). `ScenePathStroke` is
-                // `{color, width}`, so a stroke's cap/join/dash are not yet
-                // honored. A path with neither fill nor stroke is a no-op.
                 let fill_color = p.fill.as_ref().map(color_to_array);
                 let stroke = p.stroke.as_ref().map(|st| {
                     let (dash_pattern, dash_offset) = dash_to_scene(&st.dash);
@@ -187,7 +137,6 @@ pub(super) fn translate_stream(
             PaintCmd::DrawConicGradient(g) => emit_conic_gradient(&mut scene, g, tid),
             PaintCmd::DrawText(t) => {
                 if t.glyphs.is_empty() {
-                    // Empty run (cache-less probe path) — nothing to paint.
                 } else if let Some(&font_id) = font_map.get(&t.font_instance) {
                     let glyphs: Vec<NrGlyph> = t
                         .glyphs
@@ -222,15 +171,13 @@ pub(super) fn translate_stream(
                         y0,
                         x1,
                         y1,
-                        uv: [0.0, 0.0, 1.0, 1.0], // full-image UV
+                        uv: [0.0, 0.0, 1.0, 1.0],
                         color: color_to_array(&img.color),
                         key: nr_key,
                         transform_id: tid,
                         clip_rect: NO_CLIP,
                         clip_corner_radii: SHARP_CLIP,
                         clamp_to_uv: false,
-                        // `crisp-edges` and `pixelated` both lower to the
-                        // nearest-neighbor sampler at this backend.
                         nearest: !matches!(img.image_rendering, ple::ImageRendering::Auto),
                     }));
                 } else {
@@ -243,11 +190,6 @@ pub(super) fn translate_stream(
             PaintCmd::DrawRepeatingImage(ri) => {
                 if let Some(&nr_key) = image_map.get(&ri.image_key) {
                     let (x0, y0, x1, y1) = rect_corners(&ri.placement.bounds);
-                    // Honor CSS background-size: a tile spans `stretch_size`
-                    // (scene px), so the per-axis brush scale is
-                    // `stretch_size / native_pixels`. Falls back to native (1:1)
-                    // when the size or native dims are unusable. `tile_spacing`
-                    // (the `space` gap) is still not modeled.
                     let (nw, nh) = image_dims.get(&ri.image_key).copied().unwrap_or((0, 0));
                     let sx = if nw > 0 && ri.stretch_size.width > 0.0 {
                         ri.stretch_size.width / nw as f32
@@ -292,9 +234,6 @@ pub(super) fn translate_stream(
                     x1,
                     y1,
                     uv: [0.0, 0.0, 1.0, 1.0],
-                    // Element opacity belongs to the surrounding CSS layer.
-                    // `ExternalTextureItem::opacity` remains meaningful for
-                    // generic producers that carry source-local opacity.
                     color: [et.opacity, et.opacity, et.opacity, et.opacity],
                     key: image_key,
                     transform_id: tid,
@@ -310,9 +249,6 @@ pub(super) fn translate_stream(
                     continue;
                 }
                 if matches!(s.clip_mode, ple::BoxShadowClipMode::Inset) {
-                    // Inset: the shadow fills `box_bounds` (the padding box) MINUS
-                    // an inner "hole" — the box offset by `offset` and contracted by
-                    // `spread` — clipped to `box_bounds`. CSS Backgrounds-3 §7.2.
                     let b = &s.box_bounds;
                     let (bx0, by0, bx1, by1) = (b.min.x, b.min.y, b.max.x, b.max.y);
                     let hx0 = bx0 + s.offset.x + s.spread_radius;
@@ -320,8 +256,6 @@ pub(super) fn translate_stream(
                     let hx1 = bx1 + s.offset.x - s.spread_radius;
                     let hy1 = by1 + s.offset.y - s.spread_radius;
                     if s.blur_radius <= 0.0 {
-                        // Hard inset: the frame between the box and the (box-clamped)
-                        // hole, as up to four solid rects in local coords + tid.
                         let col = color_to_array(&s.color);
                         let hcx0 = hx0.max(bx0);
                         let hcy0 = hy0.max(by0);
@@ -333,21 +267,14 @@ pub(super) fn translate_stream(
                             }
                         };
                         if hcx1 <= hcx0 || hcy1 <= hcy0 {
-                            // Hole misses the box: the whole box is shadowed.
                             strip(bx0, by0, bx1, by1);
                         } else {
-                            strip(bx0, by0, bx1, hcy0); // top
-                            strip(bx0, hcy1, bx1, by1); // bottom
-                            strip(bx0, hcy0, hcx0, hcy1); // left
-                            strip(hcx1, hcy0, bx1, hcy1); // right
+                            strip(bx0, by0, bx1, hcy0);
+                            strip(bx0, hcy1, bx1, by1);
+                            strip(bx0, hcy0, hcx0, hcy1);
+                            strip(hcx1, hcy0, bx1, hcy1);
                         }
                     } else {
-                        // Blurred inset: an inverse Gaussian mask of the hole,
-                        // composited tinted over the box and clipped to it. The
-                        // inverted mask is `1 - blurred coverage(hole)`: full shadow
-                        // at the box edge, fading across the hole boundary, empty
-                        // inside the hole. Lift box + hole to absolute coords (the
-                        // mask lives in absolute scene space).
                         let m = transform_at(&scene, tid).m;
                         let (bax0, bay0) = apply_transform_2d(&m, bx0, by0);
                         let (bax1, bay1) = apply_transform_2d(&m, bx1, by1);
@@ -368,9 +295,6 @@ pub(super) fn translate_stream(
                             invert: true,
                         });
 
-                        // Sample the inverted mask over the box rect, clipped to it.
-                        // The mask covers the whole scene, so box pixels read
-                        // `1 - coverage`; the clip + quad confine the shadow to the box.
                         let dim_f = mask_dim as f32;
                         scene.push_image_full(
                             box_x0,
@@ -385,12 +309,11 @@ pub(super) fn translate_stream(
                             ],
                             color_to_array(&s.color),
                             key,
-                            0, // absolute coords already; identity transform
+                            0,
                             [box_x0, box_y0, box_x1, box_y1],
                         );
                     }
                 } else {
-                    // The offset + spread box, in element-local coords.
                     let b = &s.box_bounds;
                     let lx0 = b.min.x + s.offset.x - s.spread_radius;
                     let ly0 = b.min.y + s.offset.y - s.spread_radius;
@@ -398,8 +321,6 @@ pub(super) fn translate_stream(
                     let ly1 = b.max.y + s.offset.y + s.spread_radius;
 
                     if s.blur_radius <= 0.0 {
-                        // Hard shadow: a solid rect at the offset/spread
-                        // box, in local coords + tid (exact, no GPU pass).
                         scene.push_rect_transformed(
                             lx0,
                             ly0,
@@ -409,17 +330,9 @@ pub(super) fn translate_stream(
                             tid,
                         );
                     } else {
-                        // Blurred shadow: build a Gaussian coverage mask
-                        // (painter-side GPU pass), then composite it
-                        // tinted by the shadow color. The mask lives in
-                        // absolute scene space, so lift the local box
-                        // through the active transform; the composite
-                        // image op uses identity transform with the
-                        // absolute rect (no double transform).
                         let m = transform_at(&scene, tid).m;
                         let (ax0, ay0) = apply_transform_2d(&m, lx0, ly0);
                         let (ax1, ay1) = apply_transform_2d(&m, lx1, ly1);
-                        // Normalize in case the transform flipped an axis.
                         let (sx0, sx1) = (ax0.min(ax1), ax0.max(ax1));
                         let (sy0, sy1) = (ay0.min(ay1), ay0.max(ay1));
 
@@ -433,10 +346,6 @@ pub(super) fn translate_stream(
                             invert: false,
                         });
 
-                        // The blurred halo extends ~blur_radius beyond the
-                        // box; inflate the sampled rect so the falloff
-                        // isn't clipped. UV maps the absolute rect into
-                        // the dim×dim mask texture.
                         let margin = s.blur_radius;
                         let tx0 = sx0 - margin;
                         let ty0 = sy0 - margin;
@@ -451,26 +360,17 @@ pub(super) fn translate_stream(
                             [tx0 / dim_f, ty0 / dim_f, tx1 / dim_f, ty1 / dim_f],
                             color_to_array(&s.color),
                             key,
-                            0, // absolute coords already; identity transform
+                            0,
                             NO_CLIP,
                         );
                     }
                 }
             }
             PaintCmd::PushShadow(_) | PaintCmd::PopAllShadows => {
-                // State-stack pair; no-op until shadow integration lands.
             }
             PaintCmd::HitTest(_) => {
-                // Hit-test items route to a separate netrender::hit_test
-                // pass, not the Scene paint-order stream. No-op here.
             }
             PaintCmd::PlaceRetainedFragment(fr) => {
-                // Roadmap E4 — lower to SceneOp::Fragment under a
-                // transform that composes the active stack with the
-                // fragment's origin, exactly as PushTransform would
-                // compose an identity transform at that origin. The
-                // renderer resolves the id against its registry; the
-                // translator carries only identity + placement.
                 let parent = transform_at(&scene, tid);
                 let local = compose_with_origin(
                     &layout_transform_to_scene(&paint_list_api::LayoutTransform::identity()),

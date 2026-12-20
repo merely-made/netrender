@@ -1,6 +1,3 @@
-// Copyright 2026 Mark Alan Boykin
-// SPDX-License-Identifier: MPL-2.0
-//! Diagnostic fixtures only. No backend or provider semantics are changed.
 use netrender::{
     PathOp, Scene, SceneClip, SceneGlyphRun, SceneLayer, SceneOp, ScenePath, SceneShape, Transform,
     NO_CLIP,
@@ -38,10 +35,6 @@ pub fn outer_curve() -> ScenePath {
 pub const POLYLINE_SEGMENTS_PER_QUARTER: usize = 32;
 pub const POLYLINE_TOTAL_SEGMENTS: usize = 132;
 pub const POLYLINE_SECOND_DERIVATIVE_BOUND: f64 = 13.563;
-/// Diagnostic approximation of the unchanged canonical contour. Compute once
-/// in f64 from the actual f32 control points, then share exactly these f32 line
-/// endpoints with all backends. M/(8*N^2) <=0.001655640 plus endpoint rounding
-/// stays below 1/256px. It is never used by production lowering.
 pub fn polyline_outer_curve() -> ScenePath {
     let mut output = ScenePath::with_capacity(POLYLINE_TOTAL_SEGMENTS + 2);
     let mut current = [0.0f64; 2];
@@ -248,9 +241,6 @@ impl OutlinePen for Pen {
         self.0.close();
     }
 }
-/// Preserve one real caller-shaped run; no text reshaping, glyph substitutions,
-/// fallback font, or font copies are introduced. Output files contain hashes,
-/// glyph positions and PNGs only; font-bearing scenes are never written.
 pub fn glyph_cases(
     source: &Scene,
     op_index: usize,
@@ -325,8 +315,6 @@ pub fn glyph_cases(
             details,
         });
     }
-    // Transform variants preserve the caller's run and compare provider scale
-    // absorption separately from glyph outline representation.
     for (name, post) in [
         (
             "glyph-run-fractional-translation",
@@ -338,8 +326,6 @@ pub fn glyph_cases(
         let mut transformed: SceneGlyphRun = run.clone();
         transformed.transform_id =
             scene.push_transform(source.transforms[run.transform_id as usize].then(&post));
-        // A device clip stays in device space. Record this controlled change;
-        // baseline representation comparisons above preserve the original clip.
         transformed.clip_rect = NO_CLIP;
         transformed.clip_corner_radii = [0.0; 4];
         scene.ops = vec![SceneOp::GlyphRun(transformed)];

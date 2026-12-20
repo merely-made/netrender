@@ -103,8 +103,8 @@ switch or full scene parity; unsupported operations return admission errors.
 
 Mozilla Public License 2.0, retained from the WebRender origin. All member
 crates declare `license = "MPL-2.0"`. Provenance is recorded in
-[LICENSES.md](LICENSES.md): the two WebRender-derived files that carry an
-attribution line above the house header.
+[LICENSES.md](LICENSES.md). See [Source notices](SOURCE-NOTICES.md) for the
+original WebRender paths and attribution for the two derived files.
 
 ---
 

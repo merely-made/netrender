@@ -1,21 +1,3 @@
-// Copyright 2026 Mark Alan Boykin
-// This Source Code Form is subject to the terms of the Mozilla Public
-// License, v. 2.0. If a copy of the MPL was not distributed with this
-// file, You can obtain one at https://mozilla.org/MPL/2.0/.
-// SPDX-License-Identifier: MPL-2.0
-
-//! Roadmap R4 — `VelloRasterizer` (simple-path) image cache receipts.
-//!
-//! Verifies the stateful wrapper:
-//!
-//! 1. Image data is cached across consecutive `scene_to_vello` calls
-//!    on the same scene; the cache count is stable.
-//! 2. Adding a new image to `scene.image_sources` grows the cache.
-//! 3. Removing an image evicts the cache entry on the next call.
-//! 4. Path B overrides via `register_texture` / `unregister_texture`
-//!    coexist with Path A cached entries and win on key collision.
-//! 5. Pure CPU; no GPU work involved (`scene_to_vello` returns a
-//!    fresh `vello::Scene` without rendering).
 #![cfg(feature = "classic-vello")]
 
 use std::sync::Arc;
@@ -64,14 +46,6 @@ fn pr4_repeated_calls_keep_cache_size_stable() {
 
 #[test]
 fn pr4_blob_id_preserved_across_calls() {
-    // The cache holds the same `peniko::Blob` (Arc-shared bytes,
-    // stable id) across calls — that's how vello's atlas dedup
-    // logic kicks in. If we rebuilt the cache fresh each call, the
-    // Blob would be a different object (still same id since it's
-    // the same Arc, but the cache would be paying the construction
-    // cost). This receipt pins the *behavior* via cache-count
-    // stability; the Arc-id-stability invariant is verified by
-    // peniko.
     let mut scene = Scene::new(64, 64);
     let blob = Blob::new(Arc::new(vec![5u8; 16]));
     scene
@@ -86,8 +60,6 @@ fn pr4_blob_id_preserved_across_calls() {
 
 #[test]
 fn replaced_blob_under_reused_key_replaces_the_cache_entry() {
-    // IMG-GPU-REPLACE-STALE: a fresh blob under a continuously present key
-    // is new pixels; blob identity (not bytes) decides.
     let first = Blob::new(Arc::new(vec![1u8; 16]));
     let second = Blob::new(Arc::new(vec![1u8; 16]));
     assert_ne!(first.id(), second.id());
@@ -98,13 +70,11 @@ fn replaced_blob_under_reused_key_replaces_the_cache_entry() {
     let _ = r.scene_to_vello(&scene);
     assert_eq!(r.cached_image_blob_id(1), Some(first.id()));
 
-    // Same blob, new scene: the entry is kept.
     let mut same = Scene::new(64, 64);
     same.set_image_source(1, NetImageData::from_blob(2, 2, first.clone()));
     let _ = r.scene_to_vello(&same);
     assert_eq!(r.cached_image_blob_id(1), Some(first.id()));
 
-    // Different blob, same key: replaced, count stable.
     let mut next = Scene::new(64, 64);
     next.set_image_source(1, NetImageData::from_blob(2, 2, second.clone()));
     let _ = r.scene_to_vello(&next);
@@ -177,11 +147,6 @@ fn retired_source_releases_its_pixel_allocation() {
 fn pr4_register_unregister_texture_round_trips() {
     let mut r = VelloRasterizer::new();
 
-    // Construct a peniko::ImageData via the same fields the
-    // rasterizer uses. Path B's intent is GPU-resident textures
-    // wrapped via vello::Renderer::register_texture; here we
-    // synthesize one for the cache-coherence test (the field
-    // shapes are what matters for register/unregister).
     let blob = Blob::new(Arc::new(vec![0u8; 16]));
     let peniko_image = vello::peniko::ImageData {
         data: blob,

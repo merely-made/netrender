@@ -1,20 +1,3 @@
-// Copyright 2026 Mark Alan Boykin
-// This Source Code Form is subject to the terms of the Mozilla Public
-// License, v. 2.0. If a copy of the MPL was not distributed with this
-// file, You can obtain one at https://mozilla.org/MPL/2.0/.
-// SPDX-License-Identifier: MPL-2.0
-
-//! Roadmap B1 — `selection_rects` + `caret_rect` receipts.
-//!
-//! These helpers wrap `parley::Selection::geometry` and
-//! `parley::Cursor::geometry` so consumers (nematic's Gemini /
-//! Gopher / Scroll viewers, Markdown editors, feed readers) can ask
-//! "where do I paint the selection band / caret?" without re-doing
-//! shaping math.
-//!
-//! Pure CPU; no GPU needed. Skipped vacuously on hosts without a
-//! known system font path (same pattern as `shape_and_paint`).
-
 use std::sync::Arc;
 
 use netrender_text::{
@@ -42,7 +25,6 @@ fn try_load_system_font() -> Option<Vec<u8>> {
     None
 }
 
-/// Build a parley layout for `text` at 16px, broken to `LAYOUT_WIDTH`.
 fn shape(text: &str) -> Option<Layout<[f32; 4]>> {
     let font_bytes = try_load_system_font()?;
     let mut font_cx = FontContext::new();
@@ -67,7 +49,7 @@ fn shape(text: &str) -> Option<Layout<[f32; 4]>> {
 }
 
 #[test]
-#[allow(clippy::reversed_empty_ranges)] // Deliberate malformed input tests the defensive path.
+#[allow(clippy::reversed_empty_ranges)]
 fn selection_rects_collapsed_range_is_empty() {
     let Some(layout) = shape("hello world") else {
         eprintln!("pb1: no system font; skipping");
@@ -75,7 +57,6 @@ fn selection_rects_collapsed_range_is_empty() {
     };
     assert!(selection_rects(&layout, 0..0).is_empty());
     assert!(selection_rects(&layout, 5..5).is_empty());
-    // Reversed range — defensive: helper short-circuits.
     assert!(selection_rects(&layout, 5..3).is_empty());
 }
 
@@ -84,7 +65,6 @@ fn selection_rects_single_line_returns_one_band() {
     let Some(layout) = shape("hello world") else {
         return;
     };
-    // "hello" — entirely within the first visual line.
     let rects = selection_rects(&layout, 0..5);
     assert_eq!(
         rects.len(),
@@ -95,7 +75,6 @@ fn selection_rects_single_line_returns_one_band() {
     assert!(r[0] >= 0.0, "x0 inside layout: {r:?}");
     assert!(r[2] > r[0], "rect has positive width: {r:?}");
     assert!(r[3] > r[1], "rect has positive height: {r:?}");
-    // Selecting "hello" shouldn't span the full layout width.
     assert!(
         r[2] < LAYOUT_WIDTH,
         "single word selection narrower than layout: {r:?}"
@@ -104,7 +83,6 @@ fn selection_rects_single_line_returns_one_band() {
 
 #[test]
 fn selection_rects_multiline_returns_multiple_bands() {
-    // Long text guaranteed to wrap at 200px / 16px font.
     let text = "the quick brown fox jumps over the lazy dog repeatedly under the moonlight";
     let Some(layout) = shape(text) else {
         return;
@@ -114,15 +92,12 @@ fn selection_rects_multiline_returns_multiple_bands() {
         "test premise: layout must wrap to >1 line"
     );
 
-    // Whole-text selection touches every line.
     let rects = selection_rects(&layout, 0..text.len());
     assert!(
         rects.len() >= 2,
         "multi-line selection produces multiple rects: {rects:?}"
     );
 
-    // Rects should be y-ordered (top-to-bottom): each subsequent
-    // rect's y0 >= previous rect's y0.
     for w in rects.windows(2) {
         assert!(
             w[1][1] >= w[0][1],
@@ -141,8 +116,6 @@ fn caret_rect_at_start_is_at_layout_left_edge() {
     let r = caret_rect(&layout, 0, Affinity::Downstream, 1.5);
     assert!(r[0].abs() < 2.0, "caret near x=0 at start: {r:?}");
     assert!(r[3] > r[1], "caret has positive height: {r:?}");
-    // Width was 1.5 — the rect width may differ slightly because
-    // parley snaps caret bounds, but should be in the right ballpark.
     let width = r[2] - r[0];
     assert!(
         (0.0..=4.0).contains(&width),
@@ -155,8 +128,6 @@ fn caret_rect_advances_through_text() {
     let Some(layout) = shape("hello world") else {
         return;
     };
-    // A few cursor positions through the first line; x should
-    // monotonically increase.
     let positions: Vec<f32> = [0, 1, 3, 5, 7]
         .iter()
         .map(|i| caret_rect(&layout, *i, Affinity::Downstream, 1.0)[0])
@@ -164,8 +135,6 @@ fn caret_rect_advances_through_text() {
     for w in positions.windows(2) {
         assert!(w[1] >= w[0] - 0.001, "caret advances or stays put: {w:?}");
     }
-    // First and last positions must differ — otherwise we measured
-    // five copies of the same point.
     assert!(
         positions.last().unwrap() > positions.first().unwrap(),
         "caret moved across the line: {positions:?}"
@@ -181,7 +150,6 @@ fn caret_rect_height_matches_line_height() {
     let r3 = caret_rect(&layout, 3, Affinity::Downstream, 1.0);
     let h0 = r0[3] - r0[1];
     let h3 = r3[3] - r3[1];
-    // Same line → identical caret height.
     assert!(
         (h0 - h3).abs() < 0.001,
         "caret height stable on the same line: {h0} vs {h3}"
@@ -194,8 +162,8 @@ fn selection_rects_partial_line_narrower_than_full_line() {
     let Some(layout) = shape("hello world") else {
         return;
     };
-    let partial = selection_rects(&layout, 0..5)[0]; // "hello"
-    let full = selection_rects(&layout, 0..11)[0]; // "hello world"
+    let partial = selection_rects(&layout, 0..5)[0];
+    let full = selection_rects(&layout, 0..11)[0];
     assert!(
         full[2] - full[0] > partial[2] - partial[0],
         "selecting more text produces a wider band: partial={partial:?} full={full:?}"

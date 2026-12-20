@@ -1,12 +1,3 @@
-// Copyright 2026 Mark Alan Boykin
-// This Source Code Form is subject to the terms of the Mozilla Public
-// License, v. 2.0. If a copy of the MPL was not distributed with this
-// file, You can obtain one at https://mozilla.org/MPL/2.0/.
-// SPDX-License-Identifier: MPL-2.0
-
-//! Source retention, shared by the owned CPU and Hybrid sessions. Resolution
-//! expands source ops each frame; it does not cache backend packets or pixels.
-
 use super::{sessions::validate, SparseResourceLimits, SparseSessionError, VelloBackend};
 use crate::scene::{
     FragmentId, Scene, SceneClip, SceneFragment, SceneLayer, SceneOp, Transform, NO_CLIP,
@@ -16,16 +7,11 @@ use std::{
     sync::atomic::{AtomicU64, Ordering},
 };
 
-// Separate from Classic's renderer-local allocation. Never recycle keys across
-// sparse registries in this process, including after removal, so a foreign/stale
-// placement fails. IDs are not a persistent or cross-process resource protocol.
 static NEXT_ID: AtomicU64 = AtomicU64::new(1 << 63);
 
-/// Logical source residency limits, not total allocator/backend memory limits.
 #[derive(Debug, Clone, Copy)]
 pub struct SparseFragmentLimits {
     pub max_fragments: usize,
-    /// Ops, palette entries, glyphs, axes, path segments, stops, dash entries and image declarations.
     pub max_complexity: usize,
     pub max_font_bytes: usize,
     pub max_image_bytes: usize,
@@ -46,7 +32,6 @@ impl Default for SparseFragmentLimits {
 pub struct SparseFragmentStats {
     pub fragments: usize,
     pub complexity: usize,
-    /// Conservative sums: shared blobs referenced twice are counted twice.
     pub font_bytes: usize,
     pub image_bytes: usize,
 }
@@ -56,13 +41,6 @@ struct Entry {
     generation: u64,
 }
 
-/// An application/session-owned source ledger that can resolve the same frame
-/// for either optional adapter. IDs are private to this registry, never Classic
-/// renderer IDs. Migrating Classic placements requires an explicit ID mapping.
-/// Text remains caller-shaped; external GPU images still require CPU sources.
-/// Image keys retain Scene's shared keyspace, but conflicting definitions refuse
-/// instead of overwriting. Update the owning fragment to change embedded assets,
-/// or leave its image_sources empty and use the session's image-source API.
 pub struct SparseFragmentRegistry {
     limits: SparseFragmentLimits,
     entries: HashMap<FragmentId, Entry>,
@@ -76,8 +54,6 @@ impl SparseFragmentRegistry {
         }
     }
 
-    /// Retain source content without allocating any backend resource. Parameter,
-    /// font and image admission still occurs when resolving/rendering a frame.
     pub fn register_fragment(
         &mut self,
         fragment: SceneFragment,
@@ -96,8 +72,6 @@ impl SparseFragmentRegistry {
         Ok(id)
     }
 
-    /// Atomic source replacement. The next resolution sees the new content;
-    /// there is no lowered fragment cache to invalidate.
     pub fn update_fragment(
         &mut self,
         id: FragmentId,
@@ -125,8 +99,6 @@ impl SparseFragmentRegistry {
         self.entries.get(&id).map(|entry| entry.generation)
     }
 
-    /// Release retained source content. Already hydrated session images/fonts
-    /// have their own lifetime; use the session removal/clear APIs for those.
     pub fn remove_fragment(&mut self, id: FragmentId) -> bool {
         self.entries.remove(&id).is_some()
     }
@@ -164,8 +136,6 @@ impl SparseFragmentRegistry {
         if fragment.has_nested_retained_placement() {
             return Err(invalid("nested retained fragments are not supported"));
         }
-        // Check references and balance before ID remapping; invalid local IDs
-        // must never accidentally resolve into the parent's palette.
         let mut depth = 0usize;
         for op in &fragment.ops {
             if transform_id(op).is_some_and(|id| id as usize >= fragment.transforms.len()) {
@@ -217,13 +187,6 @@ impl SparseFragmentRegistry {
         )
     }
 
-    /// Expand placements in painter order and remap fonts/transforms. Primitive
-    /// device clips belong to fragment coordinates and receive placement through
-    /// a clip layer; local geometry receives local.then(placement). Enclosing
-    /// parent layers, root state and compositor declarations are preserved.
-    /// The complete expanded scene must pass the selected adapter's operation
-    /// and parameter admission. Resource hydration stays in Cpu/HybridSession.
-    /// Failure mutates neither the ledger, session caches nor a visible target.
     pub fn resolve(
         &self,
         scene: &Scene,
@@ -233,8 +196,6 @@ impl SparseFragmentRegistry {
         if backend == VelloBackend::Classic {
             return Err(invalid("sparse fragment resolution requires CPU or Hybrid"));
         }
-        // Validate the parent without interpreting Fragment as an unsupported
-        // sparse op. No expansion is allowed to hide an invalid parent palette.
         if scene
             .transforms
             .first()
@@ -275,7 +236,6 @@ impl SparseFragmentRegistry {
                     .ok_or(SparseSessionError::MissingFragment { id: placed.id })?;
                 let mut cost = SparseFragmentStats::default();
                 add_stats(&mut cost, &entry.fragment);
-                // Include two clip wrapper ops per primitive before cloning.
                 check_budget(
                     "expanded fragment complexity",
                     complexity(&result)

@@ -1,22 +1,3 @@
-// Copyright 2026 Mark Alan Boykin
-// This Source Code Form is subject to the terms of the Mozilla Public
-// License, v. 2.0. If a copy of the MPL was not distributed with this
-// file, You can obtain one at https://mozilla.org/MPL/2.0/.
-// SPDX-License-Identifier: MPL-2.0
-
-//! Phase 13' path (b′) receipts — sub-phases 5.1, 5.2, 5.3.
-//!
-//! Verifies the path-(b′) pipeline end-to-end:
-//!
-//! - 5.1 plumbing — `Renderer::render_with_compositor` runs through
-//!   to `Compositor::present_frame`; master-texture pool allocates
-//!   once and reuses across frames.
-//! - 5.2 dirty tracking — `LayerPresent.dirty` is the OR of
-//!   tile-intersection / newly-declared / bounds-changed; declare/
-//!   destroy lifecycle events forwarded.
-//! - 5.3 master handoff — z-order preserved through `frame.layers`;
-//!   consumer can encode + submit `copy_texture_to_texture` from
-//!   `frame.master` using `frame.handles`, blits only on dirty.
 #![cfg(feature = "classic-vello")]
 
 use netrender::{
@@ -30,18 +11,8 @@ const TILE_SIZE: u32 = 64;
 struct RecordingCompositor {
     declares: Vec<(SurfaceKey, [f32; 4])>,
     destroys: Vec<SurfaceKey>,
-    /// One entry per `present_frame` call. Each entry records the
-    /// `(width, height, format)` of the master texture and the
-    /// number of `LayerPresent` entries.
     presents: Vec<(u32, u32, wgpu::TextureFormat, usize)>,
-    /// One entry per `present_frame` call: the cloned `LayerPresent`
-    /// list for inspection.
     layer_records: Vec<Vec<RecordedLayer>>,
-    /// Optional GPU-blit hook. When set, `present_frame` encodes
-    /// `copy_texture_to_texture` for each dirty layer into a
-    /// destination texture sized to the layer's source rect.
-    /// Increments `blit_count` once per actual blit. Stays `None`
-    /// for tests that don't need to exercise the GPU copy path.
     do_gpu_blits: bool,
     blit_count: usize,
 }
@@ -167,11 +138,6 @@ fn base() -> vello::peniko::Color {
     vello::peniko::Color::new([0.0, 0.0, 0.0, 0.0])
 }
 
-// ── 5.1 — plumbing ────────────────────────────────────────────
-
-/// 5.1 done condition — master-texture pool allocates exactly once
-/// across two consecutive `render_with_compositor` calls at the
-/// same viewport / format.
 #[test]
 fn p13prime_path_b_master_pool_reuses_across_frames() {
     let renderer = make_renderer();
@@ -198,7 +164,6 @@ fn p13prime_path_b_master_pool_reuses_across_frames() {
     }
 }
 
-/// Master pool reallocates when the viewport size changes.
 #[test]
 fn p13prime_path_b_master_pool_reallocates_on_resize() {
     let renderer = make_renderer();
@@ -219,20 +184,7 @@ fn p13prime_path_b_master_pool_reallocates_on_resize() {
     );
 }
 
-// Note: a "format change reallocates" test would exercise the
-// pool's third realloc trigger, but vello's GPU compute path
-// requires `STORAGE_BINDING` usage on the target, and BGRA8 storage
-// requires the `BGRA8_UNORM_STORAGE` wgpu feature which isn't in
-// netrender's REQUIRED_FEATURES today. The pool's format-mismatch
-// branch is exercised indirectly via the resize test (which changes
-// dims) — the realloc decision OR's both. Native BGRA destination
-// paths are a 5.3+ concern; see design doc §8(1).
 
-// ── 5.2 — dirty tracking + lifecycle ─────────────────────────
-
-/// 5.2 — second frame with unchanged scene reports all declared
-/// surfaces as `dirty: false`. First frame reports `dirty: true`
-/// (newly-declared / absent-last-frame).
 #[test]
 fn p13prime_path_b_dirty_clean_after_unchanged() {
     let renderer = make_renderer();
@@ -270,8 +222,6 @@ fn p13prime_path_b_dirty_clean_after_unchanged() {
     );
 }
 
-/// 5.2 — bounds change with unchanged painted content reports
-/// `dirty: true` even when no tile content changed.
 #[test]
 fn p13prime_path_b_dirty_on_bounds_change() {
     let renderer = make_renderer();
@@ -287,7 +237,6 @@ fn p13prime_path_b_dirty_on_bounds_change() {
 
     renderer.render_with_compositor(&scene, FORMAT, &mut compositor, base());
 
-    // Frame 2: re-declare with different bounds; no content changes.
     scene.declare_compositor_surface(CompositorSurface::new(
         SurfaceKey(1),
         [16.0, 16.0, 80.0, 80.0],
@@ -307,8 +256,6 @@ fn p13prime_path_b_dirty_on_bounds_change() {
     );
 }
 
-/// 5.2 — surface present last frame but absent this frame triggers
-/// a `destroy_surface` event on the consumer.
 #[test]
 fn p13prime_path_b_destroy_forwarded_on_undeclare() {
     let renderer = make_renderer();
@@ -341,12 +288,10 @@ fn p13prime_path_b_destroy_forwarded_on_undeclare() {
         !compositor.destroys.contains(&SurfaceKey(1)),
         "still-declared surface 1 must not be destroyed",
     );
-    // frame 2's layers slice has just surface 1 now.
     let frame2 = &compositor.layer_records[1];
     assert_eq!(frame2.len(), 1);
     assert_eq!(frame2[0].key, SurfaceKey(1));
 
-    // Sanity: declares only fire for new/changed in frame 2 (none here).
     assert_eq!(
         compositor.declares.len(),
         declares_after_frame1,
@@ -354,10 +299,6 @@ fn p13prime_path_b_destroy_forwarded_on_undeclare() {
     );
 }
 
-// ── 5.3 — master handoff (z-order + consumer-side blit) ──────
-
-/// 5.3 — three overlapping surfaces declared in known order; the
-/// `LayerPresent` slice arrives in declaration order.
 #[test]
 fn p13prime_path_b_zorder_preserved() {
     let renderer = make_renderer();
@@ -366,7 +307,6 @@ fn p13prime_path_b_zorder_preserved() {
     let dim = 128u32;
     let mut scene = Scene::new(dim, dim);
     scene.push_rect(0.0, 0.0, dim as f32, dim as f32, [1.0, 0.0, 0.0, 1.0]);
-    // All three overlap on [16..80, 16..80].
     scene.declare_compositor_surface(CompositorSurface::new(
         SurfaceKey(10),
         [0.0, 0.0, 80.0, 80.0],
@@ -393,11 +333,6 @@ fn p13prime_path_b_zorder_preserved() {
     assert_eq!(frame1[2].key, SurfaceKey(30), "z=2 (top): declared third");
 }
 
-/// 5.3 — consumer encodes + submits `copy_texture_to_texture` for
-/// dirty surfaces only. Frame 1 has both surfaces newly-declared
-/// (both dirty → 2 blits). Frame 2 changes content only inside
-/// surface A's bounds; surface A stays dirty via tile-intersection,
-/// surface B goes clean (1 blit total).
 #[test]
 fn p13prime_path_b_blit_dirty_only() {
     let renderer = make_renderer();
@@ -407,8 +342,6 @@ fn p13prime_path_b_blit_dirty_only() {
     let dim = 128u32;
     let mut scene = Scene::new(dim, dim);
     scene.push_rect(0.0, 0.0, 64.0, 64.0, [1.0, 0.0, 0.0, 1.0]);
-    // Surface A covers tile (0,0); surface B covers tile (1,1).
-    // TILE_SIZE = 64, viewport = 128 → 2×2 tile grid.
     scene.declare_compositor_surface(CompositorSurface::new(
         SurfaceKey(101),
         [0.0, 0.0, 64.0, 64.0],
@@ -424,14 +357,10 @@ fn p13prime_path_b_blit_dirty_only() {
         "frame 1: both surfaces newly-declared → 2 blits",
     );
 
-    // Frame 2: change the rect's color (still in tile (0,0)).
     scene.clear_ops();
     scene.push_rect(0.0, 0.0, 64.0, 64.0, [0.0, 1.0, 0.0, 1.0]);
     renderer.render_with_compositor(&scene, FORMAT, &mut compositor, base());
 
-    // Frame 2 dirty bits:
-    //   surface 101: bounds [0,0,64,64] intersects dirty tile (0,0) → dirty
-    //   surface 202: bounds [64,64,128,128] intersects only clean tiles → clean
     let frame2 = &compositor.layer_records[1];
     assert_eq!(frame2.len(), 2);
     let a = frame2.iter().find(|l| l.key == SurfaceKey(101)).unwrap();
@@ -445,12 +374,6 @@ fn p13prime_path_b_blit_dirty_only() {
     );
 }
 
-// ── 5.4 — transform / clip / opacity setters ─────────────────
-
-/// 5.4 — `set_surface_transform`, `set_surface_clip`,
-/// `set_surface_opacity` between frames update `LayerPresent`
-/// metadata but do **not** flip `dirty: true`. Bounds untouched →
-/// source_rect_in_master stays stable across the change.
 #[test]
 fn p13prime_path_b_transform_only_clean() {
     let renderer = make_renderer();
@@ -466,8 +389,6 @@ fn p13prime_path_b_transform_only_clean() {
 
     renderer.render_with_compositor(&scene, FORMAT, &mut compositor, base());
 
-    // Frame 2: change all three OS-side metadata fields. No bounds
-    // change, no scene content change.
     let rotated_45deg: [f32; 6] = {
         let (s, c) = (45.0_f32.to_radians()).sin_cos();
         [c, s, -s, c, 32.0, 32.0]
@@ -482,7 +403,6 @@ fn p13prime_path_b_transform_only_clean() {
     let frame2 = &compositor.layer_records[1];
     assert_eq!(frame2.len(), 1);
 
-    // All three OS-side metadata fields reach LayerPresent.
     assert_eq!(
         frame2[0].world_transform, rotated_45deg,
         "transform setter must flow through to LayerPresent.world_transform",
@@ -490,18 +410,15 @@ fn p13prime_path_b_transform_only_clean() {
     assert_eq!(frame2[0].clip, Some([8.0, 8.0, 56.0, 56.0]));
     assert_eq!(frame2[0].opacity, 0.5);
 
-    // Core assertion: dirty stays false despite three metadata mutations.
     assert!(
         !frame2[0].dirty,
         "transform/clip/opacity mutations are OS-side metadata; \
          must not force a content repaint flag",
     );
-    // Source rect tracks bounds, not transform — should be unchanged.
     assert_eq!(
         frame1[0].source_rect, frame2[0].source_rect,
         "source_rect_in_master tracks bounds, unchanged here",
     );
-    // Frame 1 had identity transform.
     assert_eq!(
         frame1[0].world_transform,
         CompositorSurface::IDENTITY_TRANSFORM,
@@ -509,18 +426,6 @@ fn p13prime_path_b_transform_only_clean() {
     );
 }
 
-/// Regression: `LayerPresent.world_transform` composes the surface's
-/// `bounds.origin` (top-left) into the user-supplied
-/// `CompositorSurface.transform`, so a consumer that holds a
-/// declared surface at layer-local origin (0, 0) — like macOS
-/// CALayer.contents = IOSurface — gets the correct world-space
-/// position via one composed transform without separately
-/// remembering bounds.origin from declare.
-///
-/// Pre-fix, netrender passed `s.transform` through unchanged and a
-/// surface declared with bounds `[16, 16, 80, 80]` + identity
-/// transform arrived at the consumer as identity world_transform,
-/// stacking visually at the parent's origin instead of (16, 16).
 #[test]
 fn p13prime_path_b_world_transform_composes_bounds_origin() {
     let renderer = make_renderer();
@@ -530,23 +435,14 @@ fn p13prime_path_b_world_transform_composes_bounds_origin() {
     let mut scene = Scene::new(dim, dim);
     scene.push_rect(0.0, 0.0, dim as f32, dim as f32, [1.0, 0.0, 0.0, 1.0]);
 
-    // Surface 1: bounds at origin (0, 0). Composed transform
-    // should equal the user's transform unchanged.
     scene.declare_compositor_surface(CompositorSurface::new(
         SurfaceKey(1),
         [0.0, 0.0, 32.0, 32.0],
     ));
-    // Surface 2: bounds at (16, 24). Identity user-transform.
-    // Composed should be `[1, 0, 0, 1, 16, 24]`.
     scene.declare_compositor_surface(CompositorSurface::new(
         SurfaceKey(2),
         [16.0, 24.0, 80.0, 88.0],
     ));
-    // Surface 3: bounds at (40, 40), with a non-trivial user
-    // transform that already has its own translation (10, 5).
-    // Composed should add origin to the existing translation
-    // column: `[a, b, c, d, 10 + 40, 5 + 40]` = `[..., 50, 45]`,
-    // linear part unchanged.
     let scale_2x_with_offset: [f32; 6] = [2.0, 0.0, 0.0, 2.0, 10.0, 5.0];
     let mut s3 = CompositorSurface::new(SurfaceKey(3), [40.0, 40.0, 100.0, 100.0]);
     s3.transform = scale_2x_with_offset;

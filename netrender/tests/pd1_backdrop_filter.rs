@@ -1,22 +1,3 @@
-// Copyright 2026 Mark Alan Boykin
-// This Source Code Form is subject to the terms of the Mozilla Public
-// License, v. 2.0. If a copy of the MPL was not distributed with this
-// file, You can obtain one at https://mozilla.org/MPL/2.0/.
-// SPDX-License-Identifier: MPL-2.0
-
-//! Roadmap D1 — backdrop-filter receipts.
-//!
-//! Two receipt classes:
-//!
-//! 1. **Pure CPU**: API surface — `SceneFilter` enum, the
-//!    `backdrop_filter` field on `SceneLayer`, and tile-cache hash
-//!    distinguishes filtered from unfiltered layers.
-//! 2. **GPU smoke**: render a scene with sharp-edged content
-//!    underneath a layer carrying `Blur(8.0)` backdrop filter; read
-//!    pixels back; verify the post-filter region is **smoother**
-//!    (lower local variance) than the same region without the
-//!    filter. The receipt the roadmap calls for: "frosted-glass nav
-//!    bar over a busy background."
 #![cfg(feature = "classic-vello")]
 
 use netrender::scene::{Scene, SceneClip, SceneFilter, SceneLayer, SceneOp};
@@ -83,8 +64,6 @@ fn pd1_changing_blur_radius_invalidates_tile_hash() {
     assert!(!dirty.is_empty(), "blur radius change invalidates");
 }
 
-// ── GPU smoke ─────────────────────────────────────────────────────────
-
 mod gpu_smoke {
     use netrender::scene::{Scene, SceneClip, SceneFilter, SceneLayer, SceneOp};
     use netrender::{boot, create_netrender_instance, ColorLoad, NetrenderOptions};
@@ -116,9 +95,6 @@ mod gpu_smoke {
         (texture, view)
     }
 
-    /// Build a "busy" scene: alternating colored stripes covering
-    /// the full canvas. This produces sharp edges that any blur
-    /// will visibly smooth.
     fn busy_scene() -> Scene {
         let mut scene = Scene::new(DIM, DIM);
         for i in 0..16 {
@@ -134,10 +110,6 @@ mod gpu_smoke {
         scene
     }
 
-    /// Sample local horizontal variance on a scanline through `y`,
-    /// across the column range `[x0, x1]`. Each pixel is compared
-    /// to its left neighbor; large per-pixel deltas mean sharp
-    /// edges (high variance), small deltas mean smooth.
     fn local_variance(bytes: &[u8], y: u32, x0: u32, x1: u32) -> f64 {
         let row_start = (y * DIM * 4) as usize;
         let scanline = &bytes[row_start..row_start + (DIM * 4) as usize];
@@ -175,7 +147,6 @@ mod gpu_smoke {
         )
         .expect("create_netrender_instance");
 
-        // Reference: busy stripes, no backdrop filter.
         let reference_scene = busy_scene();
         let (ref_target, ref_view) = make_target(&handles.device);
         renderer.render_vello(
@@ -187,10 +158,6 @@ mod gpu_smoke {
             .wgpu_device
             .read_rgba8_texture(&ref_target, DIM, DIM);
 
-        // Filtered: same stripes, with a layer carrying backdrop
-        // Blur(12) covering a horizontal band. The band should
-        // appear smoother (lower local variance) than the same
-        // x-range in the reference.
         let mut filtered = busy_scene();
         let mut layer = SceneLayer::clip(SceneClip::Rect {
             rect: [16.0, 100.0, (DIM - 16) as f32, 156.0],
@@ -198,8 +165,6 @@ mod gpu_smoke {
         });
         layer.backdrop_filter = Some(SceneFilter::Blur(12.0));
         filtered.push_layer(layer);
-        // No content inside the layer — just want the blurred
-        // backdrop to show through.
         filtered.ops.push(SceneOp::PopLayer);
 
         let (filt_target, filt_view) = make_target(&handles.device);
@@ -277,7 +242,6 @@ mod gpu_smoke {
         pane.backdrop_filter = Some(SceneFilter::BackdropBlurMirrored(40.0));
         scene.push_layer(pane);
         scene.pop_layer();
-        // Later foreground crosses the pane and must retain its sharp edge.
         scene.push_rect(120.0, 112.0, 136.0, 144.0, [0.0, 1.0, 0.0, 1.0]);
 
         let render = |generation: u64, swap: bool| {

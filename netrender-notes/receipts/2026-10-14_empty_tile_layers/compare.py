@@ -1,15 +1,3 @@
-# Copyright 2026 Mark Alan Boykin
-# This Source Code Form is subject to the terms of the Mozilla Public
-# License, v. 2.0. If a copy of the MPL was not distributed with this
-# file, You can obtain one at https://mozilla.org/MPL/2.0/.
-# SPDX-License-Identifier: MPL-2.0
-"""Compare intact Nodes/Links baseline and fixed cold/warm replay directories.
-
-Usage: compare.py BASELINE_NODES FIXED_NODES BASELINE_LINKS FIXED_LINKS OUT_JSON
-Opaque regions are established by the captured Scene's header/roster rectangles,
-not inferred from the damaged image. Resource and Scene hashes are recorded by
-the qualification receipt separately.
-"""
 import hashlib
 import json
 import pathlib

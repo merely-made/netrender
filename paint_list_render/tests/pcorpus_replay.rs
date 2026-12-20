@@ -1,44 +1,3 @@
-// Copyright 2026 Mark Alan Boykin
-// This Source Code Form is subject to the terms of the Mozilla Public
-// License, v. 2.0. If a copy of the MPL was not distributed with this
-// file, You can obtain one at https://mozilla.org/MPL/2.0/.
-// SPDX-License-Identifier: MPL-2.0
-
-//! Corpus replay — consumer paint lists as a regression suite.
-//!
-//! netrender's other ~271 tests are scenes it wrote for itself. They
-//! prove the API does what the API says. They cannot catch the case
-//! where a consumer drives the vocabulary in a shape nobody anticipated,
-//! because no consumer wrote them.
-//!
-//! This harness closes that gap. Each fixture in `tests/corpus/` is a
-//! postcard-encoded [`PaintEnvelope`] as some consumer actually emitted
-//! it (or, for the seeds, as one demonstrably does). For each one we
-//! assert:
-//!
-//! 1. **Wire stability** — decode then re-encode reproduces the original
-//!    bytes. Catches a serde representation change that would silently
-//!    invalidate every stored fixture and every IPC peer.
-//! 2. **Provenance** — every fixture says where it came from. A corpus
-//!    that cannot tell you whether a scene is real or invented is not
-//!    evidence.
-//! 3. **Translation stability** — `translate_paint_list` produces the
-//!    exact `Scene` op stream or explicit admission refusal recorded in the fixture's `.ops` file.
-//!    This is the consumer-visible contract, and the diff is readable.
-//!
-//! Deliberately CPU-only: no GPU, no device boot, so it runs anywhere.
-//! The rasterizer already has GPU receipts; what was missing was
-//! coverage of the *ingress*.
-//!
-//! Recording a new or changed golden:
-//!
-//! ```text
-//! NETRENDER_CORPUS_BLESS=1 cargo test -p paint_list_render --test pcorpus_replay
-//! ```
-//!
-//! Review the resulting `.ops` diff like any other change. A golden that
-//! moved without an intended reason is the bug this file exists to find.
-
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -55,8 +14,6 @@ fn blessing() -> bool {
     std::env::var("NETRENDER_CORPUS_BLESS").is_ok()
 }
 
-/// Every `*.paintlist` in the corpus, sorted so failures are reported in
-/// a stable order.
 fn fixtures() -> Vec<PathBuf> {
     let dir = corpus_dir();
     let mut paths: Vec<PathBuf> = fs::read_dir(&dir)
@@ -88,9 +45,6 @@ fn load(path: &Path) -> (Vec<u8>, PaintEnvelope) {
     (bytes, envelope)
 }
 
-/// An empty corpus would let every other test in this file pass
-/// vacuously. That failure mode is exactly what a regression suite is
-/// supposed to not have.
 #[test]
 fn corpus_is_populated() {
     let found = fixtures();
@@ -102,9 +56,6 @@ fn corpus_is_populated() {
     );
 }
 
-/// A fixture without provenance is an assertion with no author. Require
-/// each one to state where it came from and whether it was captured from
-/// a running consumer or synthesized.
 #[test]
 fn every_fixture_has_provenance() {
     for path in fixtures() {
@@ -126,9 +77,6 @@ fn every_fixture_has_provenance() {
     }
 }
 
-/// Decode then re-encode must reproduce the stored bytes. If this breaks,
-/// the paint vocabulary's serde representation changed, and every stored
-/// fixture plus every IPC peer on a different build is now wrong.
 #[test]
 fn wire_encoding_round_trips() {
     for path in fixtures() {
@@ -147,8 +95,6 @@ fn wire_encoding_round_trips() {
     }
 }
 
-/// The real assertion: a given consumer paint list lowers to a specific
-/// `Scene` op stream, and that stream does not drift silently.
 #[test]
 fn translation_matches_recorded_ops() {
     let mut blessed = Vec::new();
@@ -186,7 +132,6 @@ fn translation_matches_recorded_ops() {
     );
 
     if !blessed.is_empty() {
-        // Loud on purpose: a blessed run asserts nothing.
         panic!(
             "recorded {} golden(s): {}. \
              Re-run without NETRENDER_CORPUS_BLESS to verify.",
@@ -196,7 +141,6 @@ fn translation_matches_recorded_ops() {
     }
 }
 
-/// Collect mismatches so one broken fixture cannot hide later failures.
 fn record_difference(
     failures: &mut Vec<String>,
     name: &str,
@@ -243,8 +187,6 @@ fn reports_later_mismatches_and_missing_goldens_after_first_failure() {
     assert!(failures[2].contains("missing: cannot read recorded .ops"));
 }
 
-/// First differing line, 1-indexed, with both sides. Missing lines render
-/// as `<none>` so a truncation is obvious.
 fn first_difference(expected: &str, actual: &str) -> (usize, String, String) {
     let mut exp = expected.lines();
     let mut act = actual.lines();

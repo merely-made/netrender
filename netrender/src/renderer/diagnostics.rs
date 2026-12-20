@@ -1,5 +1,3 @@
-// Copyright 2026 Mark Alan Boykin
-// SPDX-License-Identifier: MPL-2.0
 use super::*;
 use crate::profiling::ThreadCpuStamp;
 use std::time::Instant;
@@ -66,7 +64,6 @@ impl Renderer {
             },
         )
     }
-    /// Read-only metadata: no mapped-buffer access or unmap outside worker scope.
     pub fn diagnostic_gpu_snapshot(&self, id: u64) -> GpuReport {
         self.vello_rasterizer.as_ref().map_or_else(
             || GpuReport::disabled(id),

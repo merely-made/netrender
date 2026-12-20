@@ -1,12 +1,3 @@
-// Copyright 2026 Mark Alan Boykin
-// This Source Code Form is subject to the terms of the Mozilla Public
-// License, v. 2.0. If a copy of the MPL was not distributed with this
-// file, You can obtain one at https://mozilla.org/MPL/2.0/.
-// SPDX-License-Identifier: MPL-2.0
-
-//! IMG-GPU-REPLACE-STALE receipts: a new `peniko::Blob` under a continuously
-//! present `ImageKey` must draw its new pixels through the tile path and the
-//! retained-fragment path, rebuilding only the tiles / fragments that draw it.
 #![cfg(feature = "classic-vello")]
 
 use netrender::scene::{SceneFragment, Transform};
@@ -68,7 +59,6 @@ fn solid(rgba: [u8; 4]) -> ImageData {
 fn tile_path_draws_replacement_and_rebuilds_only_dependent_tiles() {
     let handles = boot().expect("wgpu boot");
     let r = renderer(&handles);
-    // Image in tile (0,0); an unrelated rect in tile (1,1).
     let red = solid([255, 0, 0, 255]);
     let blue = solid([0, 0, 255, 255]);
     let frame = |image: &ImageData| {
@@ -82,7 +72,6 @@ fn tile_path_draws_replacement_and_rebuilds_only_dependent_tiles() {
     let steady = render_bytes(&r, &handles, &frame(&red));
     assert_eq!(sample(&steady, 24, 24), [255, 0, 0, 255]);
 
-    // Same key, same ops, fresh blob: the pixels must follow.
     let replaced = render_bytes(&r, &handles, &frame(&blue));
     assert_eq!(sample(&replaced, 24, 24), [0, 0, 255, 255], "stale pixels");
     assert_eq!(sample(&replaced, 96, 96), [0, 255, 0, 255], "bystander tile");
@@ -97,7 +86,6 @@ fn retained_fragment_redraws_replaced_image_under_a_reused_key() {
     let mut fragment_scene = Scene::new(DIM, DIM);
     fragment_scene.push_image(0.0, 0.0, 32.0, 32.0, KEY, solid([255, 0, 0, 255]));
     let mut fragment = SceneFragment::from_scene(fragment_scene);
-    // The placing scene owns the pixels; the fragment only names the key.
     fragment.image_sources.clear();
     let id = r.register_fragment(fragment).unwrap();
     let red = solid([255, 0, 0, 255]);

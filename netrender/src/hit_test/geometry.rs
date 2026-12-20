@@ -1,13 +1,3 @@
-// Copyright 2026 Mark Alan Boykin
-// This Source Code Form is subject to the terms of the Mozilla Public
-// License, v. 2.0. If a copy of the MPL was not distributed with this
-// file, You can obtain one at https://mozilla.org/MPL/2.0/.
-// SPDX-License-Identifier: MPL-2.0
-
-//! Per-op point-containment geometry for [`super::hit_test`]: hittable-kind
-//! classification, per-op AABB / path containment, per-glyph hit metrics, and
-//! world->local point mapping.
-
 use peniko::kurbo::{Affine, Point, Shape};
 
 use crate::scene::{
@@ -17,27 +7,6 @@ use crate::scene::path_geometry::{build_bez_path, transform_to_affine};
 
 use super::HitOpKind;
 
-/// Per-glyph hit test inside a [`SceneGlyphRun`]. Returns the index
-/// of the glyph whose AABB contains `point`, or `None` if the
-/// point is in the run's overall AABB but doesn't land on any
-/// individual glyph.
-///
-/// Roadmap R1 — uses real font-supplied glyph bounds via
-/// `skrifa::metrics::GlyphMetrics` when the font parses cleanly.
-/// Falls back to an em-box approximation when:
-///
-/// - the font palette entry is the sentinel (`font_id == 0`),
-/// - skrifa can't parse the font bytes (empty / corrupt),
-/// - the glyph id has no outline bounds in the font (e.g., COLR
-///   emoji glyphs where the outline table is empty — the glyph
-///   still rasterizes via color layers, but skrifa's bounds
-///   query returns `None`).
-///
-/// The em-box fallback sketches `(x, y - font_size) → (x +
-/// advance, y + font_size * 0.25)` — ascender to shallow
-/// descender — which is conservative (over-includes) rather than
-/// tight. UI use cases (clicking a character) prefer
-/// over-inclusive misses to under-inclusive ones.
 pub(super) fn glyph_run_per_glyph_hit(
     run: &crate::scene::SceneGlyphRun,
     point: [f32; 2],
@@ -48,11 +17,6 @@ pub(super) fn glyph_run_per_glyph_hit(
         return None;
     }
 
-    // Try to load real metrics. `font_id == 0` is the no-font
-    // sentinel; skip directly to em-box. For real fonts, parse the
-    // blob via skrifa and build a GlyphMetrics at the run's font
-    // size. If anything fails, `metrics` stays None and every
-    // glyph falls back to em-box.
     use skrifa::MetadataProvider;
     let metrics: Option<skrifa::metrics::GlyphMetrics<'_>> = if run.font_id == 0 {
         None
@@ -89,9 +53,6 @@ pub(super) fn glyph_run_per_glyph_hit(
     None
 }
 
-/// Compute the local-space AABB for a single glyph in the run.
-/// Real font metrics when available, em-box approximation when
-/// skrifa can't supply bounds for this glyph.
 fn glyph_local_aabb(
     run: &crate::scene::SceneGlyphRun,
     i: usize,
@@ -100,13 +61,9 @@ fn glyph_local_aabb(
 ) -> [f32; 4] {
     if let Some(metrics) = metrics {
         if let Some(b) = metrics.bounds(skrifa::GlyphId::new(g.id)) {
-            // Skrifa returns bounds in font (y-up) space at the
-            // glyph origin; convert to scene (y-down) by mirroring
-            // around g.y.
             return [g.x + b.x_min, g.y - b.y_max, g.x + b.x_max, g.y - b.y_min];
         }
     }
-    // Em-box fallback.
     let n = run.glyphs.len();
     let advance = if i + 1 < n {
         (run.glyphs[i + 1].x - g.x).max(0.0)
@@ -122,9 +79,6 @@ fn glyph_local_aabb(
     ]
 }
 
-/// Returns the [`HitOpKind`] for hittable ops, or `None` for
-/// scope-only ops (push/pop layer) that have no visible body of
-/// their own.
 pub(super) fn hittable_kind(op: &SceneOp) -> Option<HitOpKind> {
     match op {
         SceneOp::Rect(_) => Some(HitOpKind::Rect),
@@ -135,10 +89,6 @@ pub(super) fn hittable_kind(op: &SceneOp) -> Option<HitOpKind> {
         SceneOp::Shape(_) => Some(HitOpKind::Shape),
         SceneOp::GlyphRun(_) => Some(HitOpKind::GlyphRun),
         SceneOp::PushLayer(_) | SceneOp::PopLayer => None,
-        // Roadmap E4 v1 gap: fragment content lives in the renderer's
-        // registry, which `hit_test(scene, point)` cannot see. Placed
-        // fragments are not hittable yet; the E4 note's done conditions
-        // carry the resolution work.
         SceneOp::Fragment(_) | SceneOp::BoxShadow(_) => None,
     }
 }
@@ -146,7 +96,6 @@ pub(super) fn hittable_kind(op: &SceneOp) -> Option<HitOpKind> {
 pub(super) fn op_contains_point(op: &SceneOp, p: [f32; 2], scene: &Scene) -> bool {
     use crate::tile_cache::world_aabb_glyph_run;
 
-    // Plane bounds alone over-hit the empty wedges beside a trapezoid.
     let id = match op {
         SceneOp::Rect(v) => v.transform_id,
         SceneOp::Image(v) => v.transform_id,
@@ -181,10 +130,6 @@ pub(super) fn op_contains_point(op: &SceneOp, p: [f32; 2], scene: &Scene) -> boo
         return op_contains_point(&op, local, scene);
     }
 
-    // Roadmap R2 — `SceneOp::Shape` gets a path-precise
-    // point-in-polygon check after the AABB pre-pass. Other ops
-    // remain AABB-only (rect/image/gradient/stroke/glyph-run aren't
-    // path-shaped at this layer).
     if let SceneOp::Shape(s) = op {
         return shape_contains_point(s, p, scene);
     }
@@ -203,26 +148,12 @@ pub(super) fn op_contains_point(op: &SceneOp, p: [f32; 2], scene: &Scene) -> boo
             Some(aabb) => (aabb, r.clip_rect),
             None => return false,
         },
-        // Layer ops (and E4 fragments, unhittable for now) are
-        // filtered out by `hittable_kind` before reaching this fn;
-        // defensive return.
         SceneOp::PushLayer(_) | SceneOp::PopLayer | SceneOp::Fragment(_) | SceneOp::BoxShadow(_) => return false,
     };
 
     aabb_contains(world_box, p) && clip_allows(clip_rect, p)
 }
 
-/// Roadmap R2 — path-precise hit test for [`SceneOp::Shape`].
-/// AABB pre-pass keeps the cheap outside-the-bounding-box case
-/// fast; the BezPath::contains call only runs when the world AABB
-/// covers the point.
-///
-/// Strokes-only (no fill) shapes are still treated as inside-the-
-/// path for hit purposes: clicking the path interior counts as a hit
-/// even if the painted region is just the outline. UI use cases
-/// (clicking on a stroked node) typically want this. If a future
-/// consumer needs "stroke-only" hit semantics, a fill_color-aware
-/// branch can be added.
 fn shape_contains_point(s: &SceneShape, p: [f32; 2], scene: &Scene) -> bool {
     use crate::tile_cache::world_aabb_shape;
 
@@ -236,18 +167,12 @@ fn shape_contains_point(s: &SceneShape, p: [f32; 2], scene: &Scene) -> bool {
         return false;
     }
     let Some(local) = world_point_to_local(p, s.transform_id, scene) else {
-        // Non-invertible transform — keep AABB-conservative.
         return true;
     };
     let bez = build_bez_path(&s.path);
     bez.contains(local)
 }
 
-/// Apply the inverse of `transforms[transform_id]` to `world_point`,
-/// returning the local-space point. `None` if the transform is
-/// non-invertible (degenerate scale, reflection-degenerate, …) — in
-/// that case the caller should fall back to the AABB-conservative
-/// answer.
 pub(super) fn world_point_to_local(
     world_point: [f32; 2],
     transform_id: u32,
@@ -258,9 +183,6 @@ pub(super) fn world_point_to_local(
         return Some(pt);
     }
     let affine: Affine = transform_to_affine(&scene.transforms[transform_id as usize]);
-    // kurbo::Affine::inverse panics on non-invertible matrices; check
-    // determinant first. det = a*d - b*c with column-major
-    // [a, b, c, d, tx, ty].
     let coeffs = affine.as_coeffs();
     let det = coeffs[0] * coeffs[3] - coeffs[1] * coeffs[2];
     if det.abs() < 1e-12 {

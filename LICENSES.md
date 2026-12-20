@@ -1,8 +1,9 @@
 # Licenses in this repository
 
+[Source notices by file](SOURCE-NOTICES.md)
+
 **This repository: MPL-2.0.** netrender began as a fork of Mozilla/Servo's
-WebRender and keeps that license, and every file Mark wrote carries Exhibit A
-and the SPDX tag `MPL-2.0` in the house header shape, per the
+WebRender and retains that license. See the
 [license posture brief](../mere/design_docs/2026-08-22_license_posture_brief.md)
 of 2026-08-22 (mere `design_docs/2026-08-22_license_posture_brief.md`) and its
 [sweep plan](../mere/design_docs/mere_docs/implementation_strategy/2026-08-22_license_sweep_plan.md)
@@ -21,8 +22,8 @@ with the WebRender codebase itself removed during the 2026-04-30
 rasterizer. The MPL-2.0 grant is inherited from that origin; the copyright line
 is not, so provenance was determined per file rather than per repository.
 
-**Two source files descend from Mozilla-authored WebRender content and carry a
-retained attribution line above the house header:**
+**Two source files descend from Mozilla-authored WebRender content and retain
+attribution in [Source notices](SOURCE-NOTICES.md):**
 
 | Path | Upstream lineage |
 |---|---|
@@ -36,12 +37,8 @@ attributes lines to Mozilla addresses. What survives is thin — the header, a
 but the lineage is real. The sweep of 2026-09-03 first gave them bare Exhibit A
 under the rule that an unclear file is treated as derived; Mark ruled the same
 day that, with nothing substantive of Mozilla's surviving, the files are his,
-and that they bear a historical attribution to WebRender. So each carries, in
-order, `// Copyright the WebRender authors (Mozilla): derived from <upstream
-path> under MPL-2.0.`, then the house header with Mark's copyright line. The
-attribution line is a retained notice in the tool's sense: a `--renormalize`
-pass must run with `--retain-notice` or it is dropped. They are listed again
-under **Derivatives** below.
+and that they bear a historical attribution to WebRender. The [source notices](SOURCE-NOTICES.md)
+pair each file with the original WebRender path and the authors’ attribution.
 
 Two non-source files also came through verbatim, `.taskcluster.yml` (Mozilla's
 WebRender CI configuration, untouched since 2022) and `servo-tidy.toml`
@@ -85,8 +82,8 @@ Rust test harness; header sweeps must skip the retained subtree.
 
 | Path | Upstream | Notice |
 |---|---|---|
-| `netrender/src/renderer/mod.rs` | `webrender/src/renderer.rs` | first line of the file; keep with `--retain-notice` |
-| `netrender/src/renderer/init.rs` | `webrender/src/renderer/init.rs` | first line of the file; keep with `--retain-notice` |
+| `netrender/src/renderer/mod.rs` | `webrender/src/renderer.rs` | [Source notices](SOURCE-NOTICES.md) |
+| `netrender/src/renderer/init.rs` | `webrender/src/renderer/init.rs` | [Source notices](SOURCE-NOTICES.md) |
 
 WebRender attached no per-file copyright line of its own, so the retained line
 is the ledger's attribution rather than a copied notice. It names the WebRender
@@ -110,9 +107,9 @@ P7 changed no manifest, no `LICENSE`, and no published version.
    rule is MPL-2.0 on the derivative *with the upstream notice retained*;
    record it in that section so the distinction is not lost.
 4. If it is WebRender's own code arriving under the MPL already, it takes bare
-   Exhibit A in shape C (`--renormalize --bare`) and a row in **Servo
+   Exhibit A in [Source notices](SOURCE-NOTICES.md) and a row in **Servo
    heritage** — never a Merely copyright line. A file Mark then substantially
-   rewrites follows the two `renderer` files: attribution line, house header,
+   rewrites follows the two `renderer` files: upstream attribution, MPL notice,
    a **Derivatives** row.
 5. Never add `license-file` to an owned manifest.
 6. Re-run `python ../mere/scripts/relicense_headers.py --repo . --audit` and

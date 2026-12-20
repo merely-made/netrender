@@ -1,24 +1,3 @@
-// Copyright 2026 Mark Alan Boykin
-// This Source Code Form is subject to the terms of the Mozilla Public
-// License, v. 2.0. If a copy of the MPL was not distributed with this
-// file, You can obtain one at https://mozilla.org/MPL/2.0/.
-// SPDX-License-Identifier: MPL-2.0
-
-//! Roadmap A4 — frame profiler receipts.
-//!
-//! Two receipt classes:
-//!
-//! 1. **Pure CPU**: `FrameTimings` / `Span` struct mechanics —
-//!    record, lookup, total. Doesn't touch wgpu.
-//! 2. **GPU smoke**: drive `Renderer::render_vello` with a real wgpu
-//!    device and assert that `Renderer::last_frame_timings()` returns
-//!    a populated report with non-zero durations for every expected
-//!    span name.
-//!
-//! The GPU smoke uses `boot()` from `netrender_device` to acquire a
-//! wgpu adapter; it'll skip on systems without a working adapter
-//! (boot returns Err, and the test panics with a clear "wgpu boot"
-//! message — same shape as p7prime_renderer_integration uses).
 #![cfg(feature = "classic-vello")]
 
 use std::time::Duration;
@@ -45,8 +24,6 @@ fn frame_timings_record_appends_in_order() {
 fn span_start_then_stop_recording_appends_a_span() {
     let mut t = FrameTimings::empty();
     let s = Span::start("work");
-    // Burn a few micros so the duration is non-zero; system clocks
-    // generally tick at >=1µs resolution.
     std::thread::sleep(Duration::from_micros(50));
     s.stop_recording(&mut t);
     assert_eq!(t.spans.len(), 1);
@@ -71,8 +48,6 @@ fn frame_timings_named_span_struct_is_inspectable() {
     assert_eq!(n.name, "x");
     assert_eq!(n.duration, Duration::from_millis(7));
 }
-
-// ── GPU integration smoke ─────────────────────────────────────────────
 
 mod gpu_smoke {
     use netrender::{ColorLoad, NetrenderOptions, Scene, boot, create_netrender_instance};
@@ -115,7 +90,6 @@ mod gpu_smoke {
         )
         .expect("create_netrender_instance");
 
-        // Pre-render: no timings yet.
         assert!(
             renderer.last_frame_timings().is_none(),
             "before any render, last_frame_timings is None"
@@ -131,14 +105,12 @@ mod gpu_smoke {
             .last_frame_timings()
             .expect("post-render last_frame_timings is Some");
 
-        // total > 0
         assert!(
             timings.total > std::time::Duration::ZERO,
             "total should be positive: {:?}",
             timings.total
         );
 
-        // Every expected span name is present.
         let expected = [
             "refresh_image_data",
             "tile_invalidate",
@@ -150,10 +122,6 @@ mod gpu_smoke {
             let dur = timings
                 .span(name)
                 .unwrap_or_else(|| panic!("span {name:?} missing from timings: {timings:#?}"));
-            // We don't assert > 0 here because some spans (e.g.
-            // refresh_image_data on an empty image map) can complete
-            // in less than a clock tick; what matters is that the
-            // span was recorded at all.
             let _ = dur;
         }
     }
@@ -184,9 +152,6 @@ mod gpu_smoke {
         let total_2 = renderer.last_frame_timings().unwrap().total;
         let span_count_2 = renderer.last_frame_timings().unwrap().spans.len();
 
-        // Both renders capture timings; we can't assert any ordering
-        // between the two `total` values, but we can assert both are
-        // positive and that the report shape is stable.
         assert!(total_1 > std::time::Duration::ZERO);
         assert!(total_2 > std::time::Duration::ZERO);
         assert_eq!(

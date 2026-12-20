@@ -1,20 +1,3 @@
-// Copyright 2026 Mark Alan Boykin
-// This Source Code Form is subject to the terms of the Mozilla Public
-// License, v. 2.0. If a copy of the MPL was not distributed with this
-// file, You can obtain one at https://mozilla.org/MPL/2.0/.
-// SPDX-License-Identifier: MPL-2.0
-
-//! Roadmap E4 (spike) — retained-fragment receipts.
-//!
-//! The load-bearing assertion is pixel identity: a scene that places a
-//! retained fragment must render byte-identically to the flat scene
-//! with the same ops pushed directly, at every placement. Everything
-//! else (retention counters, master reuse) is only meaningful once
-//! that holds, because a cache that changes pixels is not a cache.
-//!
-//! Content includes rects, strokes, and solid images — deterministic under vello's
-//! area AA on a single device, which is what makes byte-equality a
-//! usable oracle (the same choice the pa/p2 golden suites made).
 #![cfg(feature = "classic-vello")]
 
 use netrender::scene::{SceneFragment, Transform};
@@ -72,8 +55,6 @@ fn fragment_local_images_and_direct_images_keep_their_owners() {
     assert_eq!(sample(&moved, 104, 40), [255, 0, 0, 255]);
     assert_eq!(sample(&moved, 40, 40), [0, 0, 0, 255]);
     assert_eq!(r.fragment_lower_count(), Some(1));
-    // A renderer override intentionally shadows the fragment-local source.
-    // Removing it must restore that source even after the master was cached.
     let override_texture = handles.device.create_texture(&wgpu::TextureDescriptor {
         label: Some("fragment image override"),
         size: wgpu::Extent3d {
@@ -167,8 +148,6 @@ fn render_bytes(r: &Renderer, handles: &netrender::WgpuHandles, scene: &Scene) -
     r.wgpu_device.read_rgba8_texture(&target, DIM, DIM)
 }
 
-/// The shared content: a card with a border and two inner rects, in
-/// fragment-local coordinates (origin at 0,0).
 fn card_fragment() -> SceneFragment {
     let mut f = SceneFragment::new();
     f.push_rect(0.0, 0.0, 96.0, 72.0, [0.9, 0.9, 0.95, 1.0]);
@@ -177,7 +156,6 @@ fn card_fragment() -> SceneFragment {
     f
 }
 
-/// The same content pushed flat into a scene at `(dx, dy)`.
 fn card_flat(scene: &mut Scene, dx: f32, dy: f32) {
     scene.push_rect(dx, dy, dx + 96.0, dy + 72.0, [0.9, 0.9, 0.95, 1.0]);
     scene.push_rect(
@@ -206,13 +184,11 @@ fn base_scene() -> Scene {
 fn fragment_scene_matches_flat_scene_pixel_for_pixel() {
     let handles = boot().expect("wgpu boot");
 
-    // Flat reference.
     let flat_r = renderer(&handles);
     let mut flat = base_scene();
     card_flat(&mut flat, 40.0, 32.0);
     let flat_bytes = render_bytes(&flat_r, &handles, &flat);
 
-    // Fragment version: same content, placed via translate.
     let frag_r = renderer(&handles);
     let id = frag_r.register_fragment(card_fragment()).expect("register");
     let mut placed = base_scene();
@@ -231,8 +207,6 @@ fn placement_change_moves_pixels_without_relowering() {
     let r = renderer(&handles);
     let id = r.register_fragment(card_fragment()).expect("register");
 
-    // Frame 1 at (16, 16); frame 2 at (96, 120). Each must match its
-    // own flat reference, and the fragment must lower exactly once.
     for (i, (dx, dy)) in [(16.0f32, 16.0f32), (96.0, 120.0)].iter().enumerate() {
         let mut placed = base_scene();
         placed.place_fragment(id, Transform::translate_2d(*dx, *dy));
@@ -288,7 +262,6 @@ fn content_update_relowers_and_changes_pixels() {
     place(&mut s1);
     let before = render_bytes(&r, &handles, &s1);
 
-    // New content under the same id: recolor the header bar.
     let mut updated = SceneFragment::new();
     updated.push_rect(0.0, 0.0, 96.0, 72.0, [0.9, 0.9, 0.95, 1.0]);
     updated.push_rect(8.0, 8.0, 88.0, 28.0, [0.1, 0.7, 0.3, 1.0]);
@@ -306,7 +279,6 @@ fn content_update_relowers_and_changes_pixels() {
         "the update must re-lower exactly once"
     );
 
-    // And the updated output still matches its flat reference.
     let flat_r = renderer(&handles);
     let mut flat = base_scene();
     flat.push_rect(60.0, 60.0, 156.0, 132.0, [0.9, 0.9, 0.95, 1.0]);
@@ -357,8 +329,6 @@ fn nested_fragment_rejection_keeps_rendered_content_and_master_cache() {
     assert_eq!(r.register_fragment(card_fragment()), Some(id + 1));
 }
 
-/// Painter order across the fragment boundary: direct op below,
-/// fragment, direct op above — all overlapping.
 #[test]
 fn fragment_interleaves_with_direct_ops_in_painter_order() {
     let handles = boot().expect("wgpu boot");
@@ -366,9 +336,9 @@ fn fragment_interleaves_with_direct_ops_in_painter_order() {
     let frag_r = renderer(&handles);
     let id = frag_r.register_fragment(card_fragment()).expect("register");
     let mut placed = base_scene();
-    placed.push_rect(30.0, 30.0, 150.0, 150.0, [1.0, 0.85, 0.1, 1.0]); // under
+    placed.push_rect(30.0, 30.0, 150.0, 150.0, [1.0, 0.85, 0.1, 1.0]);
     placed.place_fragment(id, Transform::translate_2d(40.0, 40.0));
-    placed.push_rect(90.0, 90.0, 130.0, 130.0, [0.1, 0.1, 0.1, 0.8]); // over
+    placed.push_rect(90.0, 90.0, 130.0, 130.0, [0.1, 0.1, 0.1, 0.8]);
     let got = render_bytes(&frag_r, &handles, &placed);
 
     let flat_r = renderer(&handles);
@@ -384,9 +354,6 @@ fn fragment_interleaves_with_direct_ops_in_painter_order() {
     );
 }
 
-/// A placement under a non-identity fragment-local transform: content
-/// that itself uses `push_rect_transformed` inside the fragment, then
-/// gets placed. Placement must compose on top of the local transform.
 #[test]
 fn placement_composes_with_fragment_local_transforms() {
     let handles = boot().expect("wgpu boot");
@@ -424,10 +391,6 @@ fn placement_composes_with_fragment_local_transforms() {
     );
 }
 
-/// A fragment placed inside a PushLayer scope. Layers are hoisted onto
-/// the master (genet T4), so this retains and stays pixel-correct,
-/// including the layer's alpha. Depth and nesting live in
-/// `pe4b_retained_in_layers.rs`.
 #[test]
 fn layer_scoped_placement_retains_and_stays_correct() {
     use netrender::scene::{SceneClip, SceneLayer, SceneOp};

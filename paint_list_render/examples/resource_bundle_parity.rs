@@ -1,11 +1,3 @@
-// Copyright 2026 Mark Alan Boykin
-// SPDX-License-Identifier: MPL-2.0
-//! Complete-resource replay: resource_bundle_parity CAPTURE.postcard OUTDIR cpu|classic|gpu|all
-//! Use --bundle for an already-materialized bundle, or --fixture as the input
-//! for a finite transparent-overlap control. Enable resource-bundle,replay-cpu;
-//! gpu/all additionally require replay-hybrid. CPU selection never boots a GPU.
-//! Shadow masks require authoritative production payloads in --bundle input;
-//! CPU materialization refuses them rather than inventing an approximation.
 #![cfg(feature = "resource-bundle")]
 use netrender::{Scene, SceneOp, Transform, NO_CLIP};
 use paint_list_render::bundle::*;
@@ -233,8 +225,6 @@ fn render(scene: &Scene, backend: &str, receipt: &mut Value) -> Result<Vec<u8>> 
             depth_or_array_layers: 1,
         },
     );
-    // Dedicated device and this exact submission bound completion to our own work.
-    // Queue ordering puts our render before this copy, with one five-second deadline.
     let submission = handles.queue.submit([encoder.finish()]);
     let slice = buffer.slice(..);
     let (sender, receiver) = std::sync::mpsc::channel();
@@ -379,9 +369,6 @@ fn materialize(capture: PortablePaintCapture) -> Result<CompleteResourceBundle> 
 }
 fn premultiplied(bytes: &[u8], backend: &str) -> Vec<u8> {
     let mut out = bytes.to_vec();
-    // Classic fine.wgsl explicitly separates RGB from alpha before textureStore.
-    // CPU/GPU sparse pixmaps keep premultiplied bytes. Compare in premultiplied
-    // encoded-sRGB space while retaining and comparing every alpha byte.
     if backend == "classic" {
         for p in out.chunks_exact_mut(4) {
             let alpha = u16::from(p[3]);
@@ -420,10 +407,6 @@ fn write_png(path: &Path, w: u32, h: u32, bytes: &[u8]) -> Result<()> {
     e.write_header()?.write_image_data(bytes)?;
     Ok(())
 }
-/// Classify an edge solely from the CPU reference: a one-pixel neighborhood
-/// with any RGBA variation >8. Thresholds are recorded separately from exact
-/// capture/translation/resource identity. A large error at even one interior
-/// pixel refuses acceptance; alpha never becomes opaque for comparison.
 fn comparison(reference: &[u8], actual: &[u8], w: u32, h: u32) -> Value {
     let mut edge_pixels = 0;
     let mut interior_pixels = 0;
@@ -501,8 +484,6 @@ fn run() -> Result<()> {
             materialize(postcard::from_bytes::<PortablePaintCapture>(&bytes)?)?
         }
     };
-    // Bind admission to this explicitly selected local capture, independently
-    // of the bundle's claimed identity field.
     validate_capture(&bundle.capture)?;
     let expected = capture_digest(&bundle.capture)?;
     let scene = admit_bundle(&bundle, expected, BundleLimits::default())?;

@@ -1,16 +1,3 @@
-//! L0a — netrender face-throughput ceiling.
-//!
-//! Bodies as sets of axis-aligned rectangles under one per-body affine
-//! transform, rendered headless at 1920x1080 RGBA8. Three modes:
-//!
-//!   static   — one scene built once, re-rendered every frame
-//!   live     — scene rebuilt every frame, every body's transform changes
-//!   fragment — one retained `SceneFragment` per body, registered once,
-//!              placed every frame under a changing transform
-//!
-//! Reports medians over N measured frames after warmup, plus netrender's
-//! own `last_frame_timings()` spans.
-
 use std::time::{Duration, Instant};
 
 use netrender::scene::{SceneFragment, Transform};
@@ -28,17 +15,12 @@ const RECTS: [usize; 2] = [50, 200];
 
 const WARMUP: usize = 5;
 const FRAMES: usize = 60;
-/// If a warmup frame is slower than this, drop to `SLOW_FRAMES` measured
-/// frames so the whole grid still finishes in a sane wall time.
 const SLOW_FRAME_MS: f64 = 150.0;
 const SLOW_FRAMES: usize = 10;
-
-// ── tiny deterministic PRNG ───────────────────────────────────────────
 
 struct Rng(u64);
 impl Rng {
     fn next_u32(&mut self) -> u32 {
-        // xorshift64*
         let mut x = self.0;
         x ^= x >> 12;
         x ^= x << 25;
@@ -54,8 +36,6 @@ impl Rng {
     }
 }
 
-// ── body geometry ─────────────────────────────────────────────────────
-
 #[derive(Clone, Copy)]
 struct Face {
     x0: f32,
@@ -65,8 +45,6 @@ struct Face {
     color: [f32; 4],
 }
 
-/// One body: `n` axis-aligned rects of 2..24 px inside a 48x96 box,
-/// each with a flat colour. Body-local coordinates, origin at 0,0.
 fn make_body(n: usize, rng: &mut Rng) -> Vec<Face> {
     (0..n)
         .map(|_| {
@@ -85,7 +63,6 @@ fn make_body(n: usize, rng: &mut Rng) -> Vec<Face> {
         .collect()
 }
 
-/// Where body `i` sits on screen, and its base rotation.
 fn body_placement(i: usize, bodies: usize) -> (f32, f32, f32) {
     let cols = (bodies as f32).sqrt().ceil().max(1.0) as usize;
     let rows = bodies.div_ceil(cols);
@@ -96,8 +73,6 @@ fn body_placement(i: usize, bodies: usize) -> (f32, f32, f32) {
     (cx, cy, (i % 17) as f32 * 0.03)
 }
 
-/// Per-body affine: rotate about the body centre, then translate into
-/// place. `t` is the frame phase; 0 for the static scene.
 fn body_transform(i: usize, bodies: usize, t: f32) -> Transform {
     let (cx, cy, base) = body_placement(i, bodies);
     let ang = base + t * 0.05 * ((i % 7) as f32 + 1.0);
@@ -117,8 +92,6 @@ fn base_scene() -> Scene {
     s
 }
 
-/// Flat scene: every face as its own `push_rect_transformed` under the
-/// body's transform (one palette entry per body).
 fn build_flat(bodies: &[Vec<Face>], t: f32) -> Scene {
     let mut s = base_scene();
     let n = bodies.len();
@@ -131,7 +104,6 @@ fn build_flat(bodies: &[Vec<Face>], t: f32) -> Scene {
     s
 }
 
-/// Fragment scene: one `place_fragment` per body.
 fn build_fragment_scene(ids: &[u64], t: f32) -> Scene {
     let mut s = base_scene();
     let n = ids.len();
@@ -140,8 +112,6 @@ fn build_fragment_scene(ids: &[u64], t: f32) -> Scene {
     }
     s
 }
-
-// ── peak RSS (Windows) ────────────────────────────────────────────────
 
 #[cfg(windows)]
 #[repr(C)]
@@ -187,10 +157,7 @@ fn peak_rss_mb() -> f64 {
     f64::NAN
 }
 
-// ── stats ─────────────────────────────────────────────────────────────
-
 fn median(v: &mut Vec<f64>) -> f64 {
-    // Missing spans arrive as NaN; drop them rather than poisoning the sort.
     v.retain(|x| x.is_finite());
     if v.is_empty() {
         return f64::NAN;
@@ -204,7 +171,6 @@ fn median(v: &mut Vec<f64>) -> f64 {
     }
 }
 
-/// NaN-safe JSON number (serde_json cannot represent NaN).
 fn jf(x: f64) -> serde_json::Value {
     if x.is_finite() {
         serde_json::json!(x)
@@ -216,8 +182,6 @@ fn jf(x: f64) -> serde_json::Value {
 fn ms(d: Duration) -> f64 {
     d.as_secs_f64() * 1000.0
 }
-
-// ── one cell ──────────────────────────────────────────────────────────
 
 struct Cell {
     mode: &'static str,
@@ -271,7 +235,6 @@ fn new_renderer(handles: &netrender::WgpuHandles) -> Renderer {
 }
 
 fn span(r: &Renderer, name: &str) -> f64 {
-    // `total` is a FrameTimings field, not a named span.
     if name == "total" {
         return r.last_frame_timings().map(|t| ms(t.total)).unwrap_or(f64::NAN);
     }
@@ -312,7 +275,6 @@ fn run_cell(
         }
     }
 
-    // Static mode builds its scene once, outside the measured loop.
     let mut build_once = 0.0;
     let static_scene = if mode == "static" {
         let t0 = Instant::now();

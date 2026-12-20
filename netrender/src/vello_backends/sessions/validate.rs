@@ -1,12 +1,3 @@
-// Copyright 2026 Mark Alan Boykin
-// This Source Code Form is subject to the terms of the Mozilla Public
-// License, v. 2.0. If a copy of the MPL was not distributed with this
-// file, You can obtain one at https://mozilla.org/MPL/2.0/.
-// SPDX-License-Identifier: MPL-2.0
-
-//! Parameter admission for owned sessions; intentionally separate from legacy
-//! operation-only capabilities. These checks are not a hostile-code sandbox.
-
 use super::{SparseResourceLimits, SparseSessionError, budget};
 use crate::scene::{GradientKind, NO_CLIP, PathOp, Scene, SceneClip, SceneOp, ScenePath};
 use vello_sparse_common::kurbo::{Affine, Point};
@@ -165,8 +156,6 @@ fn validate_input(
                     })
             }
             SceneOp::Image(v) => {
-                // Ordered normalized UVs are this slice's supported subset.
-                // Degenerate/flipped/out-of-range UVs are explicit refusals.
                 let valid = rect([v.x0, v.y0, v.x1, v.y1])
                     && v.x0 < v.x1
                     && v.y0 < v.y1
@@ -265,7 +254,6 @@ fn validate_input(
                 depth -= 1;
                 true
             }
-            // Operation-level admission rejects these before parameter checks.
             SceneOp::Fragment(_) | SceneOp::BoxShadow(_) => unreachable!(),
         };
         if !valid {
@@ -386,8 +374,6 @@ fn derived_geometry(scene: &Scene, op: &SceneOp) -> bool {
     }
 }
 
-/// Sparse paint encoding ultimately narrows affine coefficients to f32. Avoid
-/// infinities, underflow-to-zero determinants and overflowing inverses there.
 pub(super) fn safe_affine(affine: vello_sparse_common::kurbo::Affine) -> bool {
     let coeffs = affine.as_coeffs();
     let f32_coeffs = coeffs.map(|value| value as f32);

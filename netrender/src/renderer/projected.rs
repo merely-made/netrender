@@ -1,6 +1,3 @@
-// Copyright 2026 Mark Alan Boykin
-// SPDX-License-Identifier: MPL-2.0
-
 use super::{ColorLoad, Renderer, filters::scene_uses_image_key};
 use crate::{
     Scene, SceneOp, SceneBlendMode, TileCache, VelloError,
@@ -36,8 +33,6 @@ impl Renderer {
         };
         let pipeline = self.projection_pipeline.get_or_init(|| gpu::pipeline(device));
         let mut keys = Vec::new();
-        // The ordinary retained tiles must never remember a transient texture.
-        // Release every registered image even when a later pass fails.
         let result = (|| {
             let mut key = 0x4000_0000_0000_0000u64;
             let mut plane = Scene {

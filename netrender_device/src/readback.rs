@@ -1,19 +1,6 @@
-// Copyright 2026 Mark Alan Boykin
-// This Source Code Form is subject to the terms of the Mozilla Public
-// License, v. 2.0. If a copy of the MPL was not distributed with this
-// file, You can obtain one at https://mozilla.org/MPL/2.0/.
-// SPDX-License-Identifier: MPL-2.0
-
-//! Pixel readback for tests.
-
 use crate::{core, frame};
 use std::time::{Duration, Instant};
 
-/// Read an RGBA8 texture back to CPU memory as tightly-packed rows.
-/// wgpu requires COPY_BYTES_PER_ROW_ALIGNMENT padding on the GPU copy;
-/// this helper hides that staging detail and returns width * height * 4
-/// bytes to callers. Completion is bounded to this copy submission with one
-/// five-second deadline shared by device polling and callback receipt.
 pub(crate) fn read_rgba8_texture(
     dev: &core::WgpuHandles,
     target: &wgpu::Texture,
@@ -59,8 +46,6 @@ pub(crate) fn read_rgba8_texture(
     slice.map_async(wgpu::MapMode::Read, move |result| {
         let _ = tx.send(result);
     });
-    // Cancel mapping and unmap on every result path. A timed-out late callback
-    // safely sees a dropped receiver; no sender panic can outlive the test.
     let result = (|| -> Result<Vec<u8>, String> {
         dev.device
             .poll(wgpu::PollType::Wait {

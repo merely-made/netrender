@@ -1,9 +1,3 @@
-// Copyright 2026 Mark Alan Boykin
-// This Source Code Form is subject to the terms of the Mozilla Public
-// License, v. 2.0. If a copy of the MPL was not distributed with this
-// file, You can obtain one at https://mozilla.org/MPL/2.0/.
-// SPDX-License-Identifier: MPL-2.0
-
 use super::*;
 use crate::tile_cache::TileCache;
 #[test]
@@ -114,7 +108,6 @@ fn tile_keeps_outline_when_glyph_header_understates_ink() {
             b"head" => head = u32at(&bytes, at + 8),
             b"loca" => loca = u32at(&bytes, at + 8),
             b"glyf" => glyf = u32at(&bytes, at + 8),
-            // Hide gvar so GlyphMetrics would take its static-header path.
             b"gvar" => bytes[at + 3] = b's',
             _ => {}
         }

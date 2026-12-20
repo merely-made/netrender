@@ -1,13 +1,3 @@
-// Copyright 2026 Mark Alan Boykin
-// This Source Code Form is subject to the terms of the Mozilla Public
-// License, v. 2.0. If a copy of the MPL was not distributed with this
-// file, You can obtain one at https://mozilla.org/MPL/2.0/.
-// SPDX-License-Identifier: MPL-2.0
-
-//! Owned, image-bearing sparse sessions. The legacy free lowerers deliberately
-//! remain resource-free. These sessions admit a narrower, validated parameter
-//! subset and never import an external producer's GPU image implicitly.
-
 use super::{BackendAdmissionError, VelloBackend, sparse};
 use crate::scene::{ImageData, ImageKey, Scene, SceneImage, SceneOp, ScenePattern};
 use std::{collections::HashMap, sync::Arc};
@@ -18,20 +8,13 @@ use vello_sparse_common::{
     pixmap::Pixmap,
 };
 
-/// Configurable admission limits, applied before allocating image resources.
-/// These bound session image payloads and scene inputs, not total process/GPU
-/// memory, backend scratch allocations, or commands retained by the host.
 #[derive(Debug, Clone, Copy)]
 pub struct SparseResourceLimits {
     pub max_sources: usize,
     pub max_source_bytes: usize,
-    /// Distinct source/crop/tint variants used by a single frame.
     pub max_cached_images: usize,
-    /// Premultiplied pixel bytes; Hybrid additionally retains the same number
-    /// of GPU texture payload bytes, reported separately in stats.
     pub max_cached_bytes: usize,
     pub max_viewport_pixels: usize,
-    /// Sum of draw operations, palette entries, path segments and gradient stops.
     pub max_ops: usize,
     pub max_layers: usize,
 }
@@ -50,9 +33,6 @@ impl Default for SparseResourceLimits {
     }
 }
 
-/// Current logical residency and cumulative work. GPU bytes count image
-/// texture payloads only, excluding driver alignment, renderer scratch, target
-/// textures and resources kept alive by previously encoded/in-flight commands.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct SparseResourceStats {
     pub source_count: usize,
@@ -66,9 +46,6 @@ pub struct SparseResourceStats {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum SparseSessionError {
-    /// Geometry exceeded bounded curve-quality work after source admission.
-    /// Prepared source/text caches may exist; no target pixels or GPU draw
-    /// submission have been produced for the refused recording.
     CurveFlattening {
         reason: String,
     },
@@ -106,8 +83,6 @@ pub enum SparseSessionError {
         reason: &'static str,
     },
     HybridRender(String),
-    /// Unexpected glyph execution failure after successful resource admission.
-    /// No CPU target is returned and no Hybrid draw commands are encoded.
     GlyphRender {
         op_index: usize,
         reason: String,
@@ -185,8 +160,6 @@ fn paint_transform(image: &SceneImage, key: VariantKey) -> Affine {
 }
 
 fn pattern_transform(pattern: &ScenePattern) -> Affine {
-    // ScenePattern's existing contract normalizes each nonpositive axis to 1.
-    // Nonfinite values are refused during preflight before this helper runs.
     let [sx, sy] = pattern
         .scale
         .map(|value| if value > 0.0 { value as f64 } else { 1.0 });
@@ -215,34 +188,6 @@ fn paint(op: &SceneOp, key: VariantKey, source: ImageSource) -> sparse::ImagePai
     }
 }
 
-/// CPU rendering with persistent CPU-owned images. Rendering never requests a
-/// GPU device. Scene image entries update this session's source palette;
-/// omission retains the previous source until explicit removal/clear.
-///
-/// Images require nonempty ordered destination bounds and normalized ordered
-/// UVs (`0 <= u0 < u1 <= 1`, likewise V). Clamp-to-UV rounds each boundary to
-/// source pixels and expands the far edge to at least one pixel, matching
-/// Classic's crop for this admitted subset; an empty rounded crop is refused.
-/// Unclamped draws sample the whole source with padded edges. Both nearest and
-/// bilinear sampling, device-space rounded clips and projected planes are
-/// admitted. Plane scratch uses the session viewport and byte ceilings. RGBA tint must be premultiplied (`0 <= RGB <= A <= 1`) and is
-/// multiplied into derived source pixels. Degenerate or overflowing derived
-/// transforms, filters and registered fragments are refused.
-///
-/// Patterns repeat an untinted full source tile on both axes, with phase
-/// anchored at the extent's top-left. Extents must be finite, ordered and
-/// nonempty. Per-axis scales must be finite; zero and negative values normalize
-/// to 1, matching Classic. Nearest/bilinear sampling, affine transforms and
-/// device-space rounded clips are supported. Pattern scale/sampling does not
-/// create new pixel variants: patterns share the full untinted image cache.
-///
-/// Outline text consumes caller-shaped glyphs and the current Scene font
-/// palette, including collection indices and user-space variations. Text is
-/// unhinted and uses solid premultiplied color; color/bitmap/SVG font tables
-/// are refused. Unknown printable axis tags are ignored as in Classic.
-/// `SparseTextLimits` bounds a conservative cache epoch; a full epoch is
-/// replaced only after the complete next frame passes admission. Font assets
-/// remain trusted parser inputs, not a font-sanitizer or CPU-time sandbox.
 #[cfg(feature = "vello-cpu")]
 pub struct CpuSession {
     state: ImageState,
@@ -252,9 +197,6 @@ pub struct CpuSession {
 
 macro_rules! image_api {
     () => {
-        /// Insert or replace a CPU-owned, straight-alpha RGBA8 source. New blob
-        /// identity or dimensions invalidate derived pixels. This is atomic on
-        /// admission failure. Removing a key from Scene alone does not remove it.
         pub fn set_image_source(
             &mut self,
             key: ImageKey,
@@ -262,7 +204,6 @@ macro_rules! image_api {
         ) -> Result<(), SparseSessionError> {
             self.state.set_image_source(key, data)
         }
-        /// Drop this source and every derived image owned by this session.
         pub fn remove_image_source(&mut self, key: ImageKey) -> bool {
             self.state.remove_image_source(key)
         }
@@ -272,12 +213,9 @@ macro_rules! image_api {
         pub fn stats(&self) -> SparseResourceStats {
             self.state.stats()
         }
-        /// Conservative outline-cache epoch accounting, separate from images.
         pub fn text_stats(&self) -> SparseTextStats {
             self.text.stats()
         }
-        /// Drop all retained font references and outline preparation storage.
-        /// Does not clear image resources or reconstruct GPU pipelines.
         pub fn clear_text_cache(&mut self) {
             self.text.clear();
         }
@@ -301,9 +239,6 @@ impl CpuSession {
     }
     image_api!();
 
-    /// Return fresh premultiplied RGBA pixels. Admission failures leave owned
-    /// sources and caches unchanged. Unused derived variants are released after
-    /// successful admission; original sources persist until explicitly removed.
     pub fn render(&mut self, scene: &Scene) -> Result<Pixmap, SparseSessionError> {
         let (frame, plan, text_plan) =
             projected::prepare(&self.state, &self.text, scene, VelloBackend::Cpu)?;
@@ -328,25 +263,6 @@ impl CpuSession {
     }
 }
 
-/// Hybrid rendering on the host's existing device. Images are hydrated from
-/// CPU-owned sources into session-owned textures, using sparse texture bindings
-/// internally; this does not admit externally registered Scene GPU images.
-/// Image parameter, crop, tint and source-lifetime semantics match
-/// `CpuSession` when that feature is enabled; the same subset is available
-/// in Hybrid-only builds. See this module's session admission documentation.
-///
-/// GPU repeat patterns require explicit nearest sampling (`nearest = true`).
-/// Admission checks this before resource or target mutation. CPU sessions
-/// support bilinear repeat.
-/// Admitted patterns repeat a full untinted source, anchored at the extent's
-/// top-left, with finite nonpositive scale axes normalized to 1. Extent,
-/// affine and device-space clip validation match the CPU pattern subset.
-///
-/// Outline text uses the same caller-shaped, unhinted solid-color subset and
-/// `SparseTextLimits` as CPU. An owned Glifo preparation cache is replaced at
-/// epoch limits or explicit clear; GPU pipelines and image textures survive.
-/// Color/bitmap/SVG font tables are refused. The Scene font palette is required
-/// each frame; fonts are trusted parser inputs, not a security sandbox.
 #[cfg(feature = "vello-hybrid")]
 pub struct HybridSession {
     state: ImageState,
@@ -360,7 +276,6 @@ pub struct HybridSession {
 
 #[cfg(feature = "vello-hybrid")]
 impl HybridSession {
-    /// The host must supply a device and its associated queue.
     pub fn new(
         device: &wgpu::Device,
         queue: &wgpu::Queue,
@@ -401,15 +316,6 @@ impl HybridSession {
     }
     image_api!();
 
-    /// Encode into a same-device, single-sample Rgba8Unorm target. The host owns
-    /// submission/readback and must submit this encoder before the next render
-    /// call on this session: upstream updates shared buffers with queue writes.
-    /// Encoder and target device identity is not exposed by
-    /// wgpu: they MUST originate from this session's device. The checked device
-    /// and queue identities do not establish a GPU-object sandbox.
-    ///
-    /// Scene/resource/observable-target admission failures encode no commands
-    /// and change no session state. Device/runtime failures remain host-owned.
     pub fn render(
         &mut self,
         scene: &Scene,

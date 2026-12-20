@@ -1,18 +1,6 @@
-// Copyright 2026 Mark Alan Boykin
-// SPDX-License-Identifier: MPL-2.0
-
 use super::Renderer;
 
 impl Renderer {
-    /// Whether Classic's current rendering policy permits reusing an already
-    /// qualified final raster for identical admitted inputs.
-    ///
-    /// The tile-dirty diagnostic animates with tile age even when paint is
-    /// unchanged, so it refuses reuse. An absent or uninspectable rasterizer
-    /// also refuses. This checks policy only: callers must separately compare
-    /// the complete paint/resources, mutable registry dependencies, physical
-    /// target parameters and device/context lifetime. It does not qualify a
-    /// raster, and dirty-tile counts are not an equality witness.
     pub fn vello_output_reuse_allowed(&self) -> bool {
         #[cfg(not(feature = "classic-vello"))]
         {

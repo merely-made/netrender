@@ -1,29 +1,3 @@
-// Copyright 2026 Mark Alan Boykin
-// This Source Code Form is subject to the terms of the Mozilla Public
-// License, v. 2.0. If a copy of the MPL was not distributed with this
-// file, You can obtain one at https://mozilla.org/MPL/2.0/.
-// SPDX-License-Identifier: MPL-2.0
-
-//! Phase 9' — rounded-rect clip via vello-native `push_layer` with a
-//! `kurbo::RoundedRect` shape.
-//!
-//! Replaces the indirection currently used by p9a / p9b (where a
-//! rounded-rect coverage mask is rendered through the
-//! `clip_rectangle` render-graph task and consumed as a tinted image
-//! via `insert_image_vello`). The new `clip_corner_radii: [f32; 4]`
-//! field on every Scene primitive lets vello apply the rounded clip
-//! natively as a `push_layer` shape.
-//!
-//! Three probes:
-//!   p9prime_01_rect_rounded_clip       — solid rect + rounded clip
-//!   p9prime_02_image_rounded_clip      — image + rounded clip
-//!   p9prime_03_gradient_rounded_clip   — gradient + rounded clip
-//!
-//! Each probe verifies four sample points:
-//!   - center of the clipped region (full coverage; expected color)
-//!   - far outside the clip rect (no coverage; transparent)
-//!   - just outside the rounded corner arc (no coverage)
-//!   - well inside the rect, away from the corner (full coverage)
 #![cfg(feature = "classic-vello")]
 
 use netrender::{ImageData, Scene, boot, vello_rasterizer::scene_to_vello};
@@ -102,16 +76,6 @@ fn render_scene(scene: &Scene) -> Vec<u8> {
     wgpu_device.read_rgba8_texture(&target, DIM, DIM)
 }
 
-/// Sanity assertions used by all three probes. The clipped region is
-/// (16, 16)–(48, 48) with uniform corner radius 8. Sample points:
-///
-///   inside_center  (32, 32)  →  full coverage; expects `inside_color`
-///   outside_far    (4, 4)    →  outside the clip rect entirely
-///   inside_edge    (32, 18)  →  just inside the top edge, away from corners
-///   outside_corner (17, 17)  →  inside the rect's bbox but outside the
-///                               rounded arc (corner radius 8 means the
-///                               arc passes through (24, 16) → (16, 24);
-///                               (17, 17) is outside)
 fn assert_rounded_clip_pattern(bytes: &[u8], inside_color: [u8; 4]) {
     fn within(actual: [u8; 4], expected: [u8; 4], tol: u8) -> bool {
         actual
@@ -156,10 +120,10 @@ fn p9prime_01_rect_rounded_clip() {
         0.0,
         DIM as f32,
         DIM as f32,
-        [1.0, 0.0, 0.0, 1.0], // opaque red
+        [1.0, 0.0, 0.0, 1.0],
         0,
-        [16.0, 16.0, 48.0, 48.0], // clip rect
-        [8.0, 8.0, 8.0, 8.0],     // uniform corner radius 8
+        [16.0, 16.0, 48.0, 48.0],
+        [8.0, 8.0, 8.0, 8.0],
     );
     let bytes = render_scene(&scene);
     assert_rounded_clip_pattern(&bytes, [255, 0, 0, 255]);
@@ -168,7 +132,6 @@ fn p9prime_01_rect_rounded_clip() {
 #[test]
 fn p9prime_02_image_rounded_clip() {
     const KEY: u64 = 0xC11D;
-    // 8×8 solid blue image, stretched to fill the canvas.
     let bytes: Vec<u8> = (0..64).flat_map(|_| [0u8, 0, 255, 255]).collect();
     let img = ImageData::from_bytes(8, 8, bytes);
 
@@ -180,7 +143,7 @@ fn p9prime_02_image_rounded_clip() {
         DIM as f32,
         DIM as f32,
         [0.0, 0.0, 1.0, 1.0],
-        [1.0, 1.0, 1.0, 1.0], // no tint
+        [1.0, 1.0, 1.0, 1.0],
         KEY,
         0,
         [16.0, 16.0, 48.0, 48.0],
@@ -192,9 +155,6 @@ fn p9prime_02_image_rounded_clip() {
 
 #[test]
 fn p9prime_03_gradient_rounded_clip() {
-    // Solid (single-stop-equivalent) red→red gradient — using a
-    // gradient just to exercise the path. Rendering a uniform color
-    // simplifies the pixel assertion (no interpolation noise).
     let mut scene = Scene::new(DIM, DIM);
     let g = netrender::SceneGradient {
         x0: 0.0,

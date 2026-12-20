@@ -1,65 +1,9 @@
-// Copyright 2026 Mark Alan Boykin
-// This Source Code Form is subject to the terms of the Mozilla Public
-// License, v. 2.0. If a copy of the MPL was not distributed with this
-// file, You can obtain one at https://mozilla.org/MPL/2.0/.
-// SPDX-License-Identifier: MPL-2.0
-
-//! Roadmap E1 evidence — where per-frame cost goes when almost nothing
-//! changed.
-//!
-//! E1 says vello re-encodes the whole scene every frame and defers the
-//! fix upstream, with no netrender-side done condition. That entry was
-//! written before Phase 7' landed, and it is now imprecise in a way that
-//! matters for talking to upstream:
-//!
-//! - Netrender's tile cache **does** elide re-encode. `dirty_tile_rebuild`
-//!   only lowers tiles that `TileCache::invalidate` reported dirty.
-//! - What is *not* elided is assembly plus upload. `compose_master`
-//!   builds a fresh `vello::Scene` every frame and appends every cached
-//!   tile into it, then hands the whole thing to vello. Both are
-//!   O(total tiles), not O(dirty tiles).
-//!
-//! So the question worth measuring is not "does netrender re-encode",
-//! it is "how much does a one-tile change cost as the scene grows".
-//! This example holds the damage fixed at a single tile and sweeps the
-//! total tile count, printing the A4 spans for each.
-//!
-//! **The answer, measured 2026-08-10, was not the expected one.** Neither
-//! vello nor `compose` dominated. `TileCache::invalidate` did, at ~87% of
-//! a 4096² frame, because dirty detection rescanned the whole op list once
-//! per tile. Rasterization was not the cost of a mostly-static frame;
-//! deciding what to rasterize was.
-//!
-//! That became roadmap E3, now cleared: `invalidate` dropped 8.2× at
-//! 4096² and its per-op cost is flat, so it tracks op count rather than
-//! tiles × ops. See verification record §11.35. E1 itself stays open and
-//! upstream-gated, but it was never the interesting number here.
-//!
-//! This example is kept as the before/after instrument. Re-run it after
-//! any change to the tile cache or the master-compose path.
-//!
-//! ```text
-//! cargo run -p netrender --release --example e1_damage_profile
-//! ```
-//!
-//! Release matters. Debug numbers are dominated by unoptimised scene
-//! lowering and say nothing useful about upstream.
-//!
-//! **Reading the numbers honestly.** These are CPU-side wall-clock
-//! spans from `std::time::Instant`. `vello_render` covers encode plus
-//! submit, not GPU execution; there are no timestamp queries here, and
-//! it varies by a few hundred microseconds run to run on this machine,
-//! so treat small movements in that column as noise. `invalidate`,
-//! `rebuild` and `compose` are pure CPU work netrender does and are
-//! stable enough to compare across runs.
-
 use std::time::Duration;
 
 use netrender::scene::Transform;
 use netrender::{boot, create_netrender_instance, ColorLoad, NetrenderOptions, Scene};
 
 const TILE: u32 = 256;
-/// Frames measured per configuration, after a warm-up frame.
 const FRAMES: usize = 30;
 
 fn make_target(device: &wgpu::Device, dim: u32) -> (wgpu::Texture, wgpu::TextureView) {
@@ -86,17 +30,10 @@ fn make_target(device: &wgpu::Device, dim: u32) -> (wgpu::Texture, wgpu::Texture
     (texture, view)
 }
 
-/// A document-shaped scene: white page, a grid of text-like line boxes
-/// covering the whole viewport, plus one small caret rect whose color
-/// changes per frame. The caret sits inside a single tile, so exactly
-/// one tile should go dirty per frame after the first.
 fn page_scene(dim: u32, frame: usize) -> Scene {
     let mut scene = Scene::new(dim, dim);
     scene.push_rect(0.0, 0.0, dim as f32, dim as f32, [1.0, 1.0, 1.0, 1.0]);
 
-    // Line boxes every 24px across the whole page. This is the content
-    // that must be re-appended into the master scene every frame even
-    // though it never changes.
     let mut y = 16.0;
     while y < dim as f32 - 16.0 {
         let mut x = 16.0;
@@ -112,8 +49,6 @@ fn page_scene(dim: u32, frame: usize) -> Scene {
         y += 24.0;
     }
 
-    // The only thing that changes: a caret in the top-left tile,
-    // blinking via color so its bounds stay inside one tile.
     let on = frame % 2 == 0;
     let color = if on {
         [0.1, 0.3, 0.9, 1.0]
@@ -125,15 +60,6 @@ fn page_scene(dim: u32, frame: usize) -> Scene {
     scene
 }
 
-/// The same page under a camera pan: identical content every frame, but
-/// everything sits beneath a translate whose offset moves 7px per frame
-/// (sub-tile, so most tiles still see mostly the same primitives).
-///
-/// This is the "graph canvas pan" / scroll shape. The per-op digest
-/// folds the world AABB in (the anti-ghosting rule), so a placement
-/// change is indistinguishable from a content change: every tile's hash
-/// moves, every tile goes dirty, and the whole scene is re-lowered even
-/// though nothing about it changed but the camera.
 fn panned_scene(dim: u32, frame: usize) -> Scene {
     let mut scene = Scene::new(dim, dim);
     let cam = scene.push_transform(Transform::translate_2d(frame as f32 * 7.0, 0.0));
@@ -190,7 +116,6 @@ fn run_table(handles: &netrender::WgpuHandles, scene_fn: &dyn Fn(u32, usize) -> 
 
         let (_target, view) = make_target(&handles.device, dim);
 
-        // Warm-up frame: everything dirty, caches cold. Excluded.
         renderer.render_vello(&scene_fn(dim, 0), &view, ColorLoad::Load);
 
         let mut invalidate = Vec::new();
@@ -246,12 +171,6 @@ fn run_table(handles: &netrender::WgpuHandles, scene_fn: &dyn Fn(u32, usize) -> 
     }
 }
 
-/// The E4 rematch: identical content and pan to `panned_scene`, but the
-/// page lives in ONE retained fragment placed per frame, with the caret
-/// as a direct op that keeps blinking (so the master genuinely rebuilds
-/// every frame — this is the honest case, not the everything-cached
-/// one). The fragment must lower once per config; the pan itself is an
-/// append.
 fn run_fragment_pan_table(handles: &netrender::WgpuHandles) {
     use netrender::scene::{SceneFragment, Transform};
 
@@ -272,7 +191,6 @@ fn run_fragment_pan_table(handles: &netrender::WgpuHandles) {
         )
         .expect("create_netrender_instance");
 
-        // Register the page content once, in fragment-local space.
         let mut fragment = SceneFragment::new();
         fragment.push_rect(0.0, 0.0, dim as f32, dim as f32, [1.0, 1.0, 1.0, 1.0]);
         let mut y = 16.0;
@@ -289,7 +207,7 @@ fn run_fragment_pan_table(handles: &netrender::WgpuHandles) {
             }
             y += 24.0;
         }
-        let ops = fragment.ops.len() + 2; // + caret + placement
+        let ops = fragment.ops.len() + 2;
         let id = renderer.register_fragment(fragment).expect("register");
 
         let scene_for = |frame: usize| {

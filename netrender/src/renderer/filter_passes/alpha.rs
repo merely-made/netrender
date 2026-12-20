@@ -1,18 +1,9 @@
-// Copyright 2026 Mark Alan Boykin
-// This Source Code Form is subject to the terms of the Mozilla Public
-// License, v. 2.0. If a copy of the MPL was not distributed with this
-// file, You can obtain one at https://mozilla.org/MPL/2.0/.
-// SPDX-License-Identifier: MPL-2.0
-
 use super::Renderer;
 
 impl Renderer {
     pub(super) fn premultiply_filter_input(&self, texture: &wgpu::Texture) -> wgpu::Texture {
         let device = &self.wgpu_device.core.device;
         let view = texture.create_view(&Default::default());
-        // Vello's fine raster writes straight RGB. Filter shaders operate on
-        // premultiplied pixels; blend onto an explicitly cleared transparent
-        // target to establish that convention before the first filter pass.
         let premultiplied = device.create_texture(&wgpu::TextureDescriptor {
             label: Some("netrender premultiplied filter input"),
             size: texture.size(),

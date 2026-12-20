@@ -1,8 +1,3 @@
-// Copyright 2026 Mark Alan Boykin
-// SPDX-License-Identifier: MPL-2.0
-
-//! Current-thread user plus system CPU time, never process-wide CPU time.
-
 use std::{thread::ThreadId, time::Duration};
 
 #[derive(Clone, Copy, Debug)]
@@ -23,8 +18,6 @@ impl ThreadCpuStamp {
         }
     }
 
-    /// Adjacent boundaries can share stamps. Cross-thread observations,
-    /// unavailable clocks and counter regressions remain unavailable.
     pub fn elapsed_since(self, start: Self) -> Option<Duration> {
         if self.thread != start.thread {
             return None;
@@ -33,8 +26,6 @@ impl ThreadCpuStamp {
     }
 }
 
-/// Absolute current-thread counter for a synchronous provider's diagnostic
-/// hook. Use `ThreadCpuStamp` when retaining boundaries across calls.
 pub fn current_thread_cpu_time() -> Option<Duration> {
     platform::read()
 }
@@ -69,7 +60,6 @@ mod platform {
             seconds: 0,
             nanoseconds: 0,
         };
-        // SAFETY: same validated POSIX ABI as read(), no retained pointer.
         if unsafe { clock_getres(CLOCK, &mut value) } != 0 {
             return None;
         }
@@ -83,14 +73,10 @@ mod platform {
     }
 
     pub(super) fn read() -> Option<Duration> {
-        // Darwin SDK _time.h defines CLOCK_THREAD_CPUTIME_ID=16 (10.12+).
-        // Linux's POSIX clock ID is3. Both64-bit ABIs use two c_long fields.
         let mut value = Timespec {
             seconds: 0,
             nanoseconds: 0,
         };
-        // SAFETY: valid clock ID, writable correctly aligned repr(C)timespec;
-        // libc retains no pointer. Failure and invalid values are unavailable.
         if unsafe { clock_gettime(CLOCK, &mut value) } != 0 {
             return None;
         }

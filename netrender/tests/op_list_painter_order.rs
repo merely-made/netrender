@@ -1,25 +1,3 @@
-// Copyright 2026 Mark Alan Boykin
-// This Source Code Form is subject to the terms of the Mozilla Public
-// License, v. 2.0. If a copy of the MPL was not distributed with this
-// file, You can obtain one at https://mozilla.org/MPL/2.0/.
-// SPDX-License-Identifier: MPL-2.0
-
-//! Op-list painter-order receipts (post-2026-05-04 Scene refactor).
-//!
-//! These tests pin the invariant that **consumer push order is
-//! painter order**. They construct primitive sequences where the
-//! per-type Vec ordering (the pre-refactor design) would produce
-//! different output than the op-list ordering.
-//!
-//! - `op_order_01_rect_after_image_paints_on_top`: a rect pushed
-//!   after an image must appear on top. Previously rects always
-//!   painted before images regardless of push order.
-//! - `op_order_02_image_after_rect_paints_on_top`: the symmetric
-//!   case (image after rect). Behaves the same in both designs but
-//!   anchors the contract.
-//! - `op_order_03_op_list_holds_six_variant_kinds`: structural
-//!   check — `Scene::ops` accepts every SceneOp variant from the
-//!   public push helpers and reports them in push order.
 #![cfg(feature = "classic-vello")]
 
 use netrender::{
@@ -59,7 +37,6 @@ fn read_pixel(bytes: &[u8], x: u32, y: u32) -> [u8; 4] {
     [bytes[i], bytes[i + 1], bytes[i + 2], bytes[i + 3]]
 }
 
-/// 8×8 solid-blue image (premultiplied opaque blue).
 fn solid_blue_image() -> ImageData {
     const SZ: u32 = 8;
     let mut bytes = Vec::with_capacity((SZ * SZ * 4) as usize);
@@ -69,12 +46,6 @@ fn solid_blue_image() -> ImageData {
     ImageData::from_bytes(SZ, SZ, bytes)
 }
 
-/// Build a scene that fills the whole frame with a blue image, then
-/// pushes a fully-opaque red rect over it. Op-list painter order
-/// dictates the rect (pushed second) wins → output is red.
-///
-/// In the pre-refactor type-Vec design, rects painted before images,
-/// so the output would have been blue regardless of push order.
 #[test]
 fn op_order_01_rect_after_image_paints_on_top() {
     let handles = boot().expect("wgpu boot");
@@ -92,16 +63,13 @@ fn op_order_01_rect_after_image_paints_on_top() {
     const KEY: u64 = 0xB10E_0001;
     scene.set_image_source(KEY, solid_blue_image());
 
-    // 1. Blue image, full frame.
     scene.push_image(0.0, 0.0, DIM as f32, DIM as f32, KEY, solid_blue_image());
-    // 2. Opaque red rect, full frame, pushed AFTER → paints on top.
     scene.push_rect(0.0, 0.0, DIM as f32, DIM as f32, [1.0, 0.0, 0.0, 1.0]);
 
     let (target, view) = make_target(&handles.device);
     renderer.render_vello(&scene, &view, ColorLoad::Clear(wgpu::Color::BLACK));
     let bytes = renderer.wgpu_device.read_rgba8_texture(&target, DIM, DIM);
 
-    // Center pixel: must be red (top), not blue (under).
     let center = read_pixel(&bytes, DIM / 2, DIM / 2);
     assert_eq!(
         center[0], 255,
@@ -115,9 +83,6 @@ fn op_order_01_rect_after_image_paints_on_top() {
     );
 }
 
-/// Symmetric case: rect first, then image — image wins. This worked
-/// in the pre-refactor design too (images came after rects). We
-/// keep it to anchor the contract from the other side.
 #[test]
 fn op_order_02_image_after_rect_paints_on_top() {
     let handles = boot().expect("wgpu boot");
@@ -155,8 +120,6 @@ fn op_order_02_image_after_rect_paints_on_top() {
     );
 }
 
-/// Structural check: the public Scene push helpers cover all six
-/// SceneOp variants and append them in the order called.
 #[test]
 fn op_order_03_op_list_holds_six_variant_kinds() {
     use netrender::{Glyph, GradientKind, GradientStop, ScenePath, ScenePathStroke, SceneShape};

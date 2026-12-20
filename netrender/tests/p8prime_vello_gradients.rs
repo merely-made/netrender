@@ -1,26 +1,3 @@
-// Copyright 2026 Mark Alan Boykin
-// This Source Code Form is subject to the terms of the Mozilla Public
-// License, v. 2.0. If a copy of the MPL was not distributed with this
-// file, You can obtain one at https://mozilla.org/MPL/2.0/.
-// SPDX-License-Identifier: MPL-2.0
-
-//! Phase 8' — netrender Scene → vello::Scene gradient ingestion.
-//!
-//! Three probes covering linear, radial-circular, and conic. The
-//! gradients all interpolate in sRGB-encoded space (vello's GPU
-//! compute path ignores `interpolation_cs` per p1prime_03), so
-//! midpoints land where the existing Phase 8 batched receipts
-//! would land them.
-//!
-//! - `p8prime_01_linear_red_to_blue` — horizontal red→blue gradient,
-//!   midpoint expects (128, 0, 128).
-//! - `p8prime_02_radial_circular_red_to_transparent` — circular
-//!   radial centered at canvas center, red→transparent, sample at
-//!   center expects red and far-corner expects transparent.
-//! - `p8prime_03_conic_red_to_blue_seam_zero` — conic with seam at
-//!   angle 0, red at start, blue at end; sample on the +x axis (just
-//!   past seam) is red, on the -x axis (halfway around) is purple
-//!   (sRGB-encoded midpoint of red→blue).
 #![cfg(feature = "classic-vello")]
 
 use netrender::{Scene, boot, vello_rasterizer::scene_to_vello};
@@ -114,8 +91,6 @@ fn render_scene(scene: &Scene) -> Vec<u8> {
     wgpu_device.read_rgba8_texture(&target, DIM, DIM)
 }
 
-/// Horizontal linear red→blue gradient over the full canvas.
-/// Midpoint: (128, 0, 128) in sRGB-encoded interp.
 #[test]
 fn p8prime_01_linear_red_to_blue() {
     let mut scene = Scene::new(DIM, DIM);
@@ -126,14 +101,12 @@ fn p8prime_01_linear_red_to_blue() {
         DIM as f32,
         [0.0, (DIM as f32) / 2.0],
         [DIM as f32, (DIM as f32) / 2.0],
-        [1.0, 0.0, 0.0, 1.0], // premultiplied red
-        [0.0, 0.0, 1.0, 1.0], // premultiplied blue
+        [1.0, 0.0, 0.0, 1.0],
+        [0.0, 0.0, 1.0, 1.0],
     );
 
     let bytes = render_scene(&scene);
 
-    // Pixel center for column x sits at x + 0.5; t = (x + 0.5) / DIM.
-    // sRGB-encoded interp gives R = 255*(1-t), B = 255*t.
     let expected_at = |x: u32| -> [u8; 4] {
         let t = (x as f32 + 0.5) / DIM as f32;
         let r = ((1.0 - t) * 255.0).round() as u8;
@@ -151,9 +124,6 @@ fn p8prime_01_linear_red_to_blue() {
     }
 }
 
-/// Circular radial gradient at canvas center, red at center,
-/// transparent at radius DIM/2. Center pixel is red; corner pixel
-/// (≥ radius) is fully transparent.
 #[test]
 fn p8prime_02_radial_circular_red_to_transparent() {
     let mut scene = Scene::new(DIM, DIM);
@@ -165,15 +135,12 @@ fn p8prime_02_radial_circular_red_to_transparent() {
         DIM as f32,
         [r, r],
         [r, r],
-        [1.0, 0.0, 0.0, 1.0], // premultiplied red, opaque, at center
-        [0.0, 0.0, 0.0, 0.0], // transparent at boundary
+        [1.0, 0.0, 0.0, 1.0],
+        [0.0, 0.0, 0.0, 0.0],
     );
 
     let bytes = render_scene(&scene);
 
-    // Sample at the geometric center — should be near-fully-red.
-    // Bilinear/aa might shave 1-2/255; allow a wider tol because
-    // gradient quantization plus center-sample roundoff stack.
     let center = read_pixel(&bytes, 32, 32);
     assert!(
         center[0] >= 240 && center[3] >= 240 && center[1] < 16 && center[2] < 16,
@@ -181,9 +148,6 @@ fn p8prime_02_radial_circular_red_to_transparent() {
         center
     );
 
-    // Corner — outside the gradient's radius (length from center is
-    // r * sqrt(2) > r). Stops clamp at the boundary value, so this
-    // should be fully transparent.
     let corner = read_pixel(&bytes, 1, 1);
     assert!(
         corner[3] < 16,
@@ -192,14 +156,6 @@ fn p8prime_02_radial_circular_red_to_transparent() {
     );
 }
 
-/// Elliptical radial gradient: rx = DIM/2, ry = DIM/4. Exercises the
-/// brush_xform path (peniko::Gradient::new_radial only supports
-/// circular, so the translator builds a unit-circle radial and warps
-/// shape→brush coordinates).
-///
-/// At center: red. At the horizontal edge (DIM, DIM/2) — distance
-/// rx = DIM/2 — boundary, so transparent. Same vertically at
-/// (DIM/2, DIM/2 - ry).
 #[test]
 fn p8prime_04_radial_elliptical() {
     let mut scene = Scene::new(DIM, DIM);
@@ -214,49 +170,37 @@ fn p8prime_04_radial_elliptical() {
         DIM as f32,
         [cx, cy],
         [rx, ry],
-        [1.0, 0.0, 0.0, 1.0], // red opaque at center
-        [0.0, 0.0, 0.0, 0.0], // transparent at boundary
+        [1.0, 0.0, 0.0, 1.0],
+        [0.0, 0.0, 0.0, 0.0],
     );
 
     let bytes = render_scene(&scene);
 
-    // Center: near-fully red.
     let center = read_pixel(&bytes, 32, 32);
     assert!(
         center[0] >= 240 && center[3] >= 240,
         "elliptical center at (32, 32): {:?} not near (255, 0, 0, 255)",
         center
     );
-    // Storage convention (p1prime_02): straight-alpha. With both
-    // stops being red-of-some-alpha [(1,0,0,1) and (0,0,0,0)],
-    // unpremultiplied ramp samples are (1, 0, 0, 1-t) — RGB stays
-    // at (255, 0, 0); only alpha varies with the parameter t.
 
-    // 4 pixels above center: t = 4/ry = 0.25, alpha ≈ 255*(1-0.25) = 191.
     let near_y = read_pixel(&bytes, 32, 28);
     assert!(
         near_y[0] >= 240 && near_y[3] >= 170 && near_y[3] <= 210,
         "elliptical near-center along y at (32, 28): {:?} expected red ~191α",
         near_y
     );
-    // 12 pixels above center: t = 12/ry = 0.75, alpha ≈ 64.
     let mid_y = read_pixel(&bytes, 32, 20);
     assert!(
         mid_y[3] > 30 && mid_y[3] < 100,
         "elliptical at (32, 20): {:?} not partial alpha",
         mid_y
     );
-    // 16 pixels above center: at the y-radius edge → transparent.
     let edge_y = read_pixel(&bytes, 32, 16);
     assert!(
         edge_y[3] < 16,
         "elliptical y-edge at (32, 16): {:?} not transparent",
         edge_y
     );
-    // Way outside the ellipse: (DIM-1, 16) is 31 right + 16 above
-    // center, normalized distance ≈ sqrt((31/32)² + (16/16)²) ≈ 1.39
-    // → fully transparent. Confirms the ellipse axes are oriented
-    // correctly (rx along x, ry along y) and not swapped.
     let outside = read_pixel(&bytes, DIM - 1, 16);
     assert!(
         outside[3] < 8,
@@ -266,11 +210,6 @@ fn p8prime_04_radial_elliptical() {
     );
 }
 
-/// Conic gradient centered at canvas center, seam at angle 0
-/// (positive x axis). Red at start (t=0), blue at end (t=1, also at
-/// the seam approached from the other side). Sample due-east of
-/// center is just past the seam → red. Sample due-west is at
-/// t=0.5 → midpoint (128, 0, 128) sRGB-encoded.
 #[test]
 fn p8prime_03_conic_red_to_blue_seam_zero() {
     let mut scene = Scene::new(DIM, DIM);
@@ -281,13 +220,12 @@ fn p8prime_03_conic_red_to_blue_seam_zero() {
         DIM as f32,
         [(DIM as f32) / 2.0, (DIM as f32) / 2.0],
         0.0,
-        [1.0, 0.0, 0.0, 1.0], // red at t=0
-        [0.0, 0.0, 1.0, 1.0], // blue at t=1
+        [1.0, 0.0, 0.0, 1.0],
+        [0.0, 0.0, 1.0, 1.0],
     );
 
     let bytes = render_scene(&scene);
 
-    // Just past the seam, due east of center: red.
     let east = read_pixel(&bytes, 60, 32);
     assert!(
         east[0] >= 200 && east[2] < 50,
@@ -295,16 +233,10 @@ fn p8prime_03_conic_red_to_blue_seam_zero() {
         east
     );
 
-    // Halfway around (due west of center, t=0.5): midpoint.
-    // sRGB-encoded interp puts midpoint at ~(128, 0, 128).
     let west = read_pixel(&bytes, 4, 32);
     assert_within_tol(west, [128, 0, 128, 255], 8, "conic midpoint (west)");
 }
 
-/// Repeating linear gradient: one period (red→blue) spans the left half, then
-/// tiles. At x = 0.75·DIM (1.5 periods along the line) the pattern is back at
-/// its midpoint (purple), where a non-repeating (Pad) gradient would have
-/// clamped to blue past its last stop.
 #[test]
 fn p8prime_05_repeating_linear_tiles() {
     let grad = |repeat: bool| netrender::SceneGradient {
@@ -314,7 +246,6 @@ fn p8prime_05_repeating_linear_tiles() {
         y1: DIM as f32,
         kind: netrender::GradientKind::Linear,
         repeat,
-        // Gradient line spans the left half — one repeat period.
         params: [
             0.0,
             (DIM as f32) / 2.0,
@@ -335,7 +266,7 @@ fn p8prime_05_repeating_linear_tiles() {
         clip_rect: netrender::NO_CLIP,
         clip_corner_radii: [0.0; 4],
     };
-    let sx = (DIM as f32 * 0.75) as u32; // 1.5 periods along the line
+    let sx = (DIM as f32 * 0.75) as u32;
 
     let mut repeating = Scene::new(DIM, DIM);
     repeating.push_gradient(grad(true));

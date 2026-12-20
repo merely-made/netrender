@@ -1,18 +1,3 @@
-// Copyright 2026 Mark Alan Boykin
-// This Source Code Form is subject to the terms of the Mozilla Public
-// License, v. 2.0. If a copy of the MPL was not distributed with this
-// file, You can obtain one at https://mozilla.org/MPL/2.0/.
-// SPDX-License-Identifier: MPL-2.0
-
-//! Phase 5c' — `register_texture` (Path B) image source.
-//!
-//! Receipt that GPU-resident textures (the typical render-graph
-//! output shape: blur result, mask texture, etc.) can be used as
-//! image sources for a vello scene without going through CPU bytes.
-//!
-//! - `p5c_01_register_texture_round_trip` — upload a known pattern
-//!   to a wgpu::Texture, register it with vello, draw it through a
-//!   netrender Scene, verify the pattern survives.
 #![cfg(feature = "classic-vello")]
 
 use std::collections::HashMap;
@@ -127,17 +112,12 @@ fn assert_within_tol(actual: [u8; 4], expected: [u8; 4], tol: u8, where_: &str) 
     );
 }
 
-/// Upload a 16×16 four-quadrant texture (red TL, green TR, blue BL,
-/// yellow BR), register it with vello, draw it through scene_to_vello
-/// stretched to a 32×32 target, verify each quadrant lands in the
-/// expected output region.
 #[test]
 fn p5c_01_register_texture_round_trip() {
     let handles = boot().expect("wgpu boot");
     let device = &handles.device;
     let queue = &handles.queue;
 
-    // Build the source pattern.
     let half = SRC_DIM / 2;
     let mut bytes = Vec::with_capacity((SRC_DIM * SRC_DIM * 4) as usize);
     for y in 0..SRC_DIM {
@@ -154,13 +134,8 @@ fn p5c_01_register_texture_round_trip() {
     let source_tex = upload_source_texture(device, queue, &bytes);
 
     let mut renderer = make_renderer(device);
-    // Register the GPU texture with vello — Path B per §3.5.
     let registered = renderer.register_texture(source_tex);
 
-    // Build a netrender Scene that references the same key.
-    // image_sources is INTENTIONALLY empty: no CPU bytes for this
-    // image. The override map below resolves the key to the
-    // registered ImageData.
     let mut scene = Scene::new(DIM, DIM);
     scene.push_image_full(
         16.0,
@@ -198,8 +173,6 @@ fn p5c_01_register_texture_round_trip() {
         .expect("WgpuDevice::with_external");
     let bytes = wgpu_device.read_rgba8_texture(&target, DIM, DIM);
 
-    // Each output quadrant should hold its source color (matching
-    // p5prime_01's UV-stretch pattern).
     assert_within_tol(read_pixel(&bytes, 20, 20), [255, 0, 0, 255], 4, "TL red");
     assert_within_tol(read_pixel(&bytes, 44, 20), [0, 255, 0, 255], 4, "TR green");
     assert_within_tol(read_pixel(&bytes, 20, 44), [0, 0, 255, 255], 4, "BL blue");
@@ -209,6 +182,5 @@ fn p5c_01_register_texture_round_trip() {
         4,
         "BR yellow",
     );
-    // Outside target: clear.
     assert_within_tol(read_pixel(&bytes, 4, 4), [0, 0, 0, 0], 1, "outside");
 }

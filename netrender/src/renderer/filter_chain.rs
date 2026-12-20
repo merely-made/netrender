@@ -1,12 +1,3 @@
-// Copyright 2026 Mark Alan Boykin
-// This Source Code Form is subject to the terms of the Mozilla Public
-// License, v. 2.0. If a copy of the MPL was not distributed with this
-// file, You can obtain one at https://mozilla.org/MPL/2.0/.
-// SPDX-License-Identifier: MPL-2.0
-
-//! Element CSS `filter` pass: per-layer content render, the blur/color-matrix
-//! filter chain, and the single-pass color-matrix helper. See [`super`].
-
 use std::sync::Arc;
 
 use crate::scene::{ImageKey, Scene};
@@ -19,10 +10,6 @@ use super::filters::{
 use super::Renderer;
 
 impl Renderer {
-    /// Roadmap D1 — blur an arbitrary input texture using the
-    /// existing render-graph cascade machinery (and R5's downscale
-    /// path for large radii). Returns a fresh `Rgba8Unorm` texture
-    /// with the same extent as the input.
     pub(super) fn build_blurred_image(
         &self,
         input: wgpu::Texture,
@@ -165,9 +152,6 @@ impl Renderer {
         outputs.remove(&prev).expect("D1 final blur output")
     }
 
-    /// Apply one CSS color-matrix filter to `input` (a premultiplied
-    /// `Rgba8Unorm` texture), returning a fresh texture of the same extent via
-    /// a single `cs_color_matrix` pass.
     fn build_color_matrix_image(&self, input: wgpu::Texture, matrix: [f32; 20]) -> wgpu::Texture {
         #[cfg(not(feature = "classic-vello"))]
         let () = match self.unavailable {};
@@ -211,9 +195,6 @@ impl Renderer {
         outputs.remove(&output_node).expect("color_matrix output")
     }
 
-    /// Apply a CSS `filter` chain to a rendered layer-content texture, in order:
-    /// `Blur` via the separable blur cascade, the color functions via
-    /// `cs_color_matrix`. Each pass feeds the next; returns the final texture.
     fn apply_filter_chain(
         &self,
         input: wgpu::Texture,
@@ -232,13 +213,6 @@ impl Renderer {
         tex
     }
 
-    /// Element CSS `filter`: for every outermost layer carrying a non-empty
-    /// `filters` chain, render that layer's own content to a texture, apply the
-    /// chain, and replace the content ops with one image so the surviving
-    /// `PushLayer`/`PopLayer` composite the filtered result with the layer's
-    /// alpha/blend/clip. Mirrors [`Self::preprocess_backdrop_filters`]. Nested
-    /// element filters are deferred (outermost-only), and the image-key region is
-    /// disjoint from the backdrop pass's.
     pub(super) fn preprocess_element_filters(
         &self,
         scene: &Scene,
@@ -253,9 +227,6 @@ impl Renderer {
 
         let mut processed = scene.clone();
 
-        // Collect (push_idx, pop_idx, filters, bounds) for outermost filtered
-        // layers in painter order; skip any layer nested inside an
-        // already-collected one (nested element filters are a follow-up).
         let mut covered_until = 0usize;
         let mut elements: Vec<(usize, usize, Vec<SceneFilter>, [f32; 4])> = Vec::new();
         for (i, op) in scene.ops.iter().enumerate() {
@@ -286,17 +257,11 @@ impl Renderer {
             }
         }
 
-        // Image-key region disjoint from the backdrop pass; both count down from
-        // their bases (see ELEMENT_FILTER_KEY_BASE).
         let mut next_key: ImageKey = ELEMENT_FILTER_KEY_BASE;
 
-        // Replacing an interior of `inner_len` ops with one image shifts later
-        // indices by `1 - inner_len`. Track the running (signed) offset.
         let mut offset: isize = 0;
 
         for (push_idx, pop_idx, filters, bounds) in elements {
-            // Render the layer's own content (flat) to a viewport texture, then
-            // run the filter chain over it.
             let content = build_layer_content_scene(scene, push_idx, pop_idx, backdrop_keys);
             let content_tex = self.render_scene_to_texture(rast, tc, &content)?;
             let filtered = self.apply_filter_chain(content_tex, &filters);
@@ -316,9 +281,6 @@ impl Renderer {
 
             let cur_push = (push_idx as isize + offset) as usize;
             let cur_pop = (pop_idx as isize + offset) as usize;
-            // Keep an image injected by the backdrop pass as the layer's first
-            // content op behind the filtered result, so `backdrop-filter` + `filter` on one layer composites the
-            // unfiltered backdrop under the element's filtered content.
             let content_start = match processed.ops.get(cur_push + 1) {
                 Some(SceneOp::Image(im)) if backdrop_keys.contains(&im.key) => cur_push + 2,
                 _ => cur_push + 1,
@@ -336,18 +298,12 @@ impl Renderer {
                 transform_id: 0,
                 clip_rect: NO_CLIP,
                 clip_corner_radii: SHARP_CLIP,
-                // `false` like the backdrop path: the filtered result is a
-                // GPU-texture override (no CPU `ImageData`), so the `clamp_to_uv`
-                // CPU crop path can't run on it.
                 clamp_to_uv: false,
                 nearest: false,
             });
-            // Replace the (non-backdrop) interior with the single filtered image.
             processed
                 .ops
                 .splice(content_start..cur_pop, std::iter::once(image));
-            // Clear the layer's filters so it re-enters the no-filter fast path,
-            // applying alpha/blend/clip over the filtered image.
             if let SceneOp::PushLayer(l) = &mut processed.ops[cur_push] {
                 l.filters.clear();
             }

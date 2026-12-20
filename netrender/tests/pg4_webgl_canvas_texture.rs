@@ -1,15 +1,3 @@
-// Copyright 2026 Mark Alan Boykin
-// This Source Code Form is subject to the terms of the Mozilla Public
-// License, v. 2.0. If a copy of the MPL was not distributed with this
-// file, You can obtain one at https://mozilla.org/MPL/2.0/.
-// SPDX-License-Identifier: MPL-2.0
-
-//! Phase G4 receipt — same-device WebGL canvas texture composition.
-//!
-//! The source texture intentionally does **not** have `COPY_SRC`
-//! usage. That distinguishes the zero-copy external-texture overlay
-//! from vello's `register_texture` path, which copies registered
-//! textures into vello's image atlas at frame start.
 #![cfg(feature = "classic-vello")]
 
 use netrender::{
@@ -308,9 +296,6 @@ fn pg4_webgl_canvas_texture_preserves_scene_order() {
     );
 }
 
-/// A translucent op above an interleaved external texture must paint once,
-/// above the texture: not under a translucent texture, and not blended twice
-/// outside its placement.
 #[test]
 fn pg4_translucent_foreground_paints_once_over_interleaved_canvas() {
     let handles = boot().expect("wgpu boot");
@@ -354,14 +339,12 @@ fn pg4_translucent_foreground_paints_once_over_interleaved_canvas() {
         1,
         "background red",
     );
-    // Red, then 50% blue once.
     assert_within_tol(
         read_pixel(&bytes, 10, 10),
         [128, 0, 128, 255],
         3,
         "translucent foreground outside the canvas paints once",
     );
-    // Red, then 50% green canvas, then 50% blue once.
     assert_within_tol(
         read_pixel(&bytes, 20, 20),
         [64, 64, 128, 255],

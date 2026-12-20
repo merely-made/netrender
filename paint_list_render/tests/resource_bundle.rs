@@ -1,5 +1,3 @@
-// Copyright 2026 Mark Alan Boykin
-// SPDX-License-Identifier: MPL-2.0
 #![cfg(feature = "resource-bundle")]
 
 use netrender::Scene;
@@ -219,8 +217,6 @@ fn physical_extent_matches_production_f64_multiplication() {
     c.producers[0].logical_size = [0.1, 0.1];
     c.producers[0].layout_scale = 10.0;
     c.producers[0].scene = Scene::new(1, 1);
-    // f32 multiplication rounds this to 1; production promotes the stored
-    // f32 inputs to f64 before multiplication and ceil, yielding 2.
     assert_eq!((0.1f32 * 10.0).ceil() as u32, 1);
     assert_eq!((f64::from(0.1f32) * f64::from(10.0f32)).ceil() as u32, 2);
     c.producers[0].physical_size = [2, 2];

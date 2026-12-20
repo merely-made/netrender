@@ -1,21 +1,3 @@
-// Copyright 2026 Mark Alan Boykin
-// This Source Code Form is subject to the terms of the Mozilla Public
-// License, v. 2.0. If a copy of the MPL was not distributed with this
-// file, You can obtain one at https://mozilla.org/MPL/2.0/.
-// SPDX-License-Identifier: MPL-2.0
-
-//! Roadmap A1 — `Scene::dump_ops()` op-list inspector receipt.
-//!
-//! Verifies that the inspector:
-//! 1. emits a header line with the right counts,
-//! 2. produces one body line per op in painter order,
-//! 3. nests indentation across `PushLayer` / `PopLayer` pairs,
-//! 4. surfaces non-default `transform_id` / `clip_rect` modifiers.
-//!
-//! Output format is **not stable**; these tests check structural
-//! invariants (line count, ordering, indentation, kind tags), not
-//! exact strings.
-
 use netrender::scene::{NO_CLIP, Scene, SceneBlendMode, SceneClip, SceneLayer, SceneOp, Transform};
 
 #[test]
@@ -68,9 +50,7 @@ fn body_has_one_line_per_op_with_index_and_kind() {
 #[test]
 fn modifiers_only_appear_when_non_default() {
     let mut scene = Scene::new(100, 100);
-    // Identity transform, no clip — modifiers should NOT show.
     scene.push_rect(0.0, 0.0, 10.0, 10.0, [1.0, 0.0, 0.0, 1.0]);
-    // Custom transform + custom clip — modifiers SHOULD show.
     let xf = scene.push_transform(Transform::translate_2d(50.0, 50.0));
     scene.push_rect_clipped(
         0.0,
@@ -103,12 +83,7 @@ fn modifiers_only_appear_when_non_default() {
     );
 }
 
-/// Inspector body lines are formatted `"  {index:04}{indent}{kind} ..."`,
-/// so the meaningful nest depth is the run of spaces *between* the
-/// index and the kind tag, not the leading prefix.
 fn indent_after_index(line: &str) -> usize {
-    // Skip "  " prefix (2) + 4-digit index (4) = 6 chars, then count
-    // ASCII space bytes until the kind alpha begins.
     line.as_bytes()
         .iter()
         .skip(6)
@@ -131,8 +106,6 @@ fn push_layer_nests_indentation() {
 
     assert_eq!(body.len(), 6, "one line per op: {dump}");
 
-    // The two rects inside the PushLayer/PopLayer scope should be
-    // indented further than the bare ones outside.
     let outer_pad = indent_after_index(body[0]);
     let push_pad = indent_after_index(body[1]);
     let inside_a_pad = indent_after_index(body[2]);
@@ -235,6 +208,5 @@ fn empty_scene_emits_only_header() {
     let dump = scene.dump_ops();
     assert_eq!(dump.lines().count(), 1, "header only: {dump:?}");
     assert!(dump.contains("ops=0"));
-    // unused import suppression in case NO_CLIP isn't otherwise referenced
     let _ = NO_CLIP;
 }

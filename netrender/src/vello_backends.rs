@@ -1,32 +1,11 @@
-// Copyright 2026 Mark Alan Boykin
-// This Source Code Form is subject to the terms of the Mozilla Public
-// License, v. 2.0. If a copy of the MPL was not distributed with this
-// file, You can obtain one at https://mozilla.org/MPL/2.0/.
-// SPDX-License-Identifier: MPL-2.0
-
-//! Experimental admission boundary for Vello Classic, Hybrid, and CPU.
-//!
-//! [`crate::scene::Scene`] remains the authoritative display-list model. Classic
-//! continues to use [`crate::vello_rasterizer`]; the opt-in sparse backends use
-//! one shared lowerer so their common behavior cannot drift silently.
-
-/// A named realization of Netrender's scene contract.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum VelloBackend {
-    /// Vello's compute-heavy GPU renderer. This is Netrender's shipping path.
     Classic,
-    /// CPU path processing with GPU rasterization and compositing.
     Hybrid,
-    /// Pure CPU sparse-strips rasterization.
     Cpu,
-    /// Browser WebGL2 rasterization of the shared sparse scene.
     WebGl2,
 }
 
-/// Operations admitted by Netrender's current adapter, rather than every
-/// operation the upstream renderer may eventually support.
-/// Sparse capabilities describe the resource-free lowerers; owned sessions
-/// additionally admit their documented image/pattern/outline-text subsets.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct BackendCapabilities {
     pub solid_geometry: bool,
@@ -41,17 +20,13 @@ pub struct BackendCapabilities {
     pub element_filters: bool,
     pub backdrop_blur: bool,
     pub backdrop_color_filters: bool,
-    /// The backend packet has a native composition operation.
     pub native_scene_append: bool,
-    /// Netrender's registry-bearing renderer is connected to that operation.
-    /// The free Classic `scene_to_vello` translator cannot resolve fragments.
     pub retained_fragments: bool,
     pub gpu_output: bool,
     pub cpu_output: bool,
 }
 
 impl VelloBackend {
-    /// Whether this backend's adapter was included in the current build.
     pub const fn is_compiled(self) -> bool {
         match self {
             Self::Classic => cfg!(feature = "classic-vello"),
@@ -121,35 +96,29 @@ impl VelloBackend {
     }
 }
 
-/// A scene cannot be lowered faithfully by the selected backend adapter.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum BackendAdmissionError {
-    /// Sparse scenes must have a nonempty viewport.
     EmptyViewport {
         backend: VelloBackend,
         width: u32,
         height: u32,
     },
-    /// Sparse dimensions exceed the selected provider's internal rounding limit.
     ViewportTooLarge {
         backend: VelloBackend,
         width: u32,
         height: u32,
     },
-    /// An operation is outside the adapter's currently verified subset.
     UnsupportedOperation {
         backend: VelloBackend,
         op_index: usize,
         operation: &'static str,
         reason: &'static str,
     },
-    /// A primitive references a transform absent from the scene palette.
     InvalidTransform {
         backend: VelloBackend,
         op_index: usize,
         transform_id: u32,
     },
-    /// Layer pushes and pops are not balanced.
     UnbalancedLayers {
         backend: VelloBackend,
         op_index: Option<usize>,
@@ -208,13 +177,7 @@ impl std::fmt::Display for BackendAdmissionError {
 
 impl std::error::Error for BackendAdmissionError {}
 
-// Vello Common 0.3 rounds each nonempty viewport up to Tile::WIDTH/HEIGHT
-// (both four) in CommandRecorder::new. The rounded size must still fit u16:
-// 65533..=65535 fit u16 themselves but panic during the provider's tile snap.
 const SPARSE_MAX_VIEWPORT_DIMENSION: u32 = (u16::MAX as u32 / 4) * 4;
-// CPU 0.3's depth buffer constructs complete 128-pixel bucket spans before
-// clipping to the viewport. Its last bucket must also fit u16; otherwise
-// BucketRange::span overflows even for a one-row viewport.
 const SPARSE_MAX_CPU_WIDTH: u32 = (u16::MAX as u32 / 128) * 128;
 
 const fn sparse_dimension_limits(backend: VelloBackend) -> (u32, u32) {
@@ -248,13 +211,6 @@ fn sparse_dimensions(
     Ok((width as u16, height as u16))
 }
 
-/// Validate the operation-level scene semantics supported by `backend`.
-///
-/// This checks viewport shape, operation kinds, transform references, and
-/// layer balance. It deliberately cannot prove Classic registry state for
-/// external images or retained fragments; resource-bearing Classic scenes
-/// still require the registry-bearing [`crate::Renderer`] path. Callers choose
-/// the backend-specific lowering and execution path after this preflight.
 pub fn validate_scene_for_backend(
     backend: VelloBackend,
     scene: &crate::scene::Scene,
@@ -429,7 +385,6 @@ pub use sessions::CpuSession;
 #[cfg(feature = "vello-hybrid")]
 pub use sessions::HybridSession;
 
-/// Lower a Netrender scene into Vello CPU's stateful render context.
 #[cfg(feature = "vello-cpu")]
 pub fn scene_to_vello_cpu(
     scene: &crate::scene::Scene,
@@ -441,7 +396,6 @@ pub fn scene_to_vello_cpu(
     Ok(context)
 }
 
-/// Lower a Netrender scene into Vello Hybrid's sparse scene packet.
 #[cfg(feature = "vello-hybrid")]
 pub fn scene_to_vello_hybrid(
     scene: &crate::scene::Scene,

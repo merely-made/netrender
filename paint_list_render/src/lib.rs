@@ -1,24 +1,3 @@
-// Copyright 2026 Mark Alan Boykin
-// This Source Code Form is subject to the terms of the Mozilla Public
-// License, v. 2.0. If a copy of the MPL was not distributed with this
-// file, You can obtain one at https://mozilla.org/MPL/2.0/.
-// SPDX-License-Identifier: MPL-2.0
-
-//! `paint_list_render` — `PaintList` → `netrender::Scene` translator.
-//!
-//! This is the impedance bridge between the engine-facing display-list
-//! vocabulary ([`paint_list_api`]) and netrender's renderer primitives.
-//! Producers emit a [`paint_list_api::PaintList`] (the closed-set
-//! `PaintCmd` vocabulary — compositor primitives plus `Draw*` items);
-//! this crate walks the command stream and produces a
-//! [`netrender::Scene`] the renderer can rasterize.
-//!
-//! In live scenes, blurred box shadows carry local geometry to Classic
-//! Vello's analytic brush. Portable command-stream translation preserves
-//! the mask-request representation used by resource bundles. External
-//! textures are in-order image ops whose source is staged by the host.
-//! Live normal borders with unsupported styles use a solid fallback.
-
 use std::collections::HashMap;
 use std::fmt;
 
@@ -42,63 +21,32 @@ use composite::{register_fonts, register_images};
 use convert::*;
 use emit::*;
 pub use composite::{composite_paint_layers, CompositeLayer};
-/// External-texture source metadata produced by the translator.
-///
-/// The ordinary `SceneImage` is emitted at the command's original position,
-/// so transforms, clips, and layers are normal Scene state. The host uses this
-/// side channel only to stage the producer texture under `image_key` before
-/// rendering and to retire it with the document.
 #[derive(Clone, Debug)]
 pub struct ExternalTextureDraw {
-    /// Producer-owned stable key, retained for source lookup and lifecycle.
     pub texture_key: u64,
-    /// Producer's content stamp, preserved intact for resource admission.
     pub content_generation: Option<u64>,
-    /// Renderer image namespace key used by the in-scene `SceneImage`.
     pub image_key: NrImageKey,
     pub placement: ExternalTexturePlacement,
-    /// Position before the image op, retained for legacy direct-compositor
-    /// consumers that accept flat placement semantics.
     pub scene_op_boundary: usize,
 }
 
-/// A blurred box-shadow mask the painter must build on the GPU
-/// (`Renderer::build_box_shadow_mask`) before rasterizing the scene.
-/// The translator can't reach the `Renderer`, so it records the
-/// parameters here and pushes the matching image op into the scene
-/// (at the right paint position); the painter materializes the mask
-/// texture under `key` ahead of the render.
 #[derive(Clone, Debug)]
 pub struct BoxShadowMaskRequest {
-    /// netrender image key the scene's shadow image op references.
     pub key: NrImageKey,
-    /// Square mask texture side length (covers the scene; the shadow
-    /// box is drawn at `bounds` within it, in absolute scene coords).
     pub dim: u32,
-    /// Shadow box in absolute scene coords `[x0, y0, x1, y1]`. For an outset
-    /// shadow this is the offset/spread box; for an inset shadow it is the
-    /// unshadowed inner "hole".
     pub bounds: [f32; 4],
     pub corner_radius: f32,
     pub blur_radius_px: f32,
-    /// Produce a `1 - coverage` mask: the inset-box-shadow primitive (shadow
-    /// everywhere except `bounds`). `false` for the normal outset mask.
     pub invert: bool,
 }
 
-/// The full translator output: a [`netrender::Scene`] plus the side
-/// channels the painter needs to finish the frame (external-texture
-/// composites and blurred-shadow mask requests).
 #[derive(Debug)]
 pub struct TranslatedDisplayList {
     pub scene: Scene,
     pub external_textures: Vec<ExternalTextureDraw>,
-    /// Blurred box-shadow masks to build before rendering this scene.
     pub box_shadow_masks: Vec<BoxShadowMaskRequest>,
 }
 
-/// A command that fails translation admission. The index refers to the
-/// original command stream.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct TranslationError {
     pub command: usize,
@@ -113,7 +61,6 @@ impl fmt::Display for TranslationError {
 
 impl std::error::Error for TranslationError {}
 
-/// Validate the bounded backdrop slice and the scopes it depends on.
 fn preflight_backdrop(
     viewport: ple::DeviceIntSize,
     commands: &[PaintCmd],
@@ -241,20 +188,11 @@ fn preflight_borders(
     }
     Ok(())
 }
-// =============================================================================
-// PaintList → Scene entry points
-// =============================================================================
 
-/// Translate a [`PaintList`] into a [`netrender::Scene`]. External textures
-/// become normal in-order scene images; hosts needing their source lifecycle
-/// use [`translate_live_paint_list`] for the associated staging metadata.
 pub fn translate_paint_list<L: PaintList>(list: &L) -> Result<Scene, TranslationError> {
     translate_list(list, TranslationMode::Scene).map(|translated| translated.scene)
 }
 
-/// Translate paint for an interactive document. Finite normal borders with
-/// unsupported styles or geometry use solid sides, preserving the rest of
-/// the frame. Invalid geometry and malformed command scopes remain errors.
 pub fn translate_live_paint_list<L: PaintList>(
     list: &L,
 ) -> Result<TranslatedDisplayList, TranslationError> {
@@ -274,41 +212,17 @@ fn translate_list<L: PaintList>(
     )
 }
 
-/// Receive-side companion: translate a wire envelope. Thin wrapper
-/// since `PaintEnvelope` itself impls `PaintList`.
 pub fn translate_envelope(
     envelope: &paint_list_api::PaintEnvelope,
 ) -> Result<Scene, TranslationError> {
     translate_paint_list(envelope)
 }
 
-/// Roadmap E4 — translate a `PaintCmd` stream into a retained
-/// [`netrender::scene::SceneFragment`], for consumers whose paint
-/// output is already cached per retained unit.
-///
-/// The sprigging shape this exists for: a `Leaf` repaints only when
-/// `paint_dirty`, `RenderedLeaves` caches each leaf's command splice
-/// with an epoch, and the host today re-splices every leaf's commands
-/// into every frame's envelope anyway. With this entry point the host
-/// instead translates a leaf's splice once per epoch, registers it
-/// (`Renderer::register_fragment` / `update_fragment` on epoch change),
-/// and places it per frame at the leaf's layout box
-/// (`Scene::place_fragment`) — extending sprigging's retention chain
-/// through translation and lowering instead of stopping it at the
-/// command cache.
-///
-/// Commands are leaf-local: coordinates are relative to the fragment's
-/// own origin, and the placement transform supplies the box position.
-/// External-texture draws cannot be retained (they are per-frame
-/// composite state) and are skipped with a warning; Path-B leaves keep
-/// the envelope path.
 pub fn translate_paint_cmds_to_fragment(
     commands: &[PaintCmd],
     fonts: &[FontResource],
     images: &[ImageResource],
 ) -> Result<netrender::scene::SceneFragment, TranslationError> {
-    // Fragment content has no viewport of its own. Its shadows use local
-    // geometry and follow the fragment placement transform.
     let translated = stream::translate_stream(
         paint_list_api::DeviceIntSize::new(1, 1),
         commands,
@@ -329,8 +243,6 @@ pub fn translate_paint_cmds_to_fragment(
     ))
 }
 
-/// Variant that also returns external-source staging metadata and box-shadow
-/// mask requests. The external image itself is already in the returned Scene.
 pub fn translate_envelope_with_external_textures(
     envelope: &paint_list_api::PaintEnvelope,
 ) -> Result<TranslatedDisplayList, TranslationError> {
