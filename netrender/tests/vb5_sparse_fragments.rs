@@ -367,6 +367,28 @@ fn placing_a_resolved_scene_matches_a_second_resolve() {
     frame.place_fragment(id, double);
     let resolved = resolve(&registry, &frame).unwrap();
 
+    let resolve_placed = |frame: &Scene| {
+        registry.resolve_placed(
+            frame,
+            [128, 128],
+            &double,
+            VelloBackend::Cpu,
+            SparseResourceLimits::default(),
+        )
+    };
+    let once = resolve_placed(&frame).unwrap();
+    let twice = place_scene(
+        resolved.clone(),
+        [128, 128],
+        &double,
+        VelloBackend::Cpu,
+        SparseResourceLimits::default(),
+    )
+    .unwrap();
+    assert_eq!(format!("{once:?}"), format!("{twice:?}"));
+    frame.ops.push(SceneOp::PopLayer);
+    assert!(resolve_placed(&frame).is_err());
+
     scene.root_alpha = 0.25;
     let place = |scene| {
         place_scene(

@@ -77,6 +77,21 @@ fn explicit_generation_and_zero_revision_survive_translation() {
     );
 }
 #[test]
+fn a_checked_capture_translates_like_a_fresh_one_and_refuses_the_same() {
+    let checked = CheckedCapture::new(capture()).unwrap();
+    assert_eq!(
+        format!("{:?}", checked.translate().unwrap()),
+        format!("{:?}", translate_capture(&capture()).unwrap())
+    );
+    let mut missing = capture();
+    missing.producers.clear();
+    assert_eq!(
+        format!("{:?}", CheckedCapture::new(missing.clone()).err()),
+        format!("{:?}", validate_capture(&missing).err())
+    );
+}
+
+#[test]
 fn capture_refuses_missing_stale_duplicate_foreign_and_wrong_geometry() {
     let mut c = capture();
     c.producers.clear();

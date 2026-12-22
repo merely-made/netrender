@@ -728,9 +728,12 @@ fn validate_scene(
             _ => {}
         }
     }
-    let mut graphics = scene.clone();
-    graphics.fonts.clear();
-    graphics.image_sources.clear();
+    let graphics = (
+        &scene.ops,
+        &scene.transforms,
+        scene.root_alpha,
+        &scene.root_blend_mode,
+    );
     finite_graphics(&graphics, true, limits)?;
     Ok(())
 }
@@ -1124,6 +1127,32 @@ fn translate_capture_with_limits(
     limits: BundleLimits,
 ) -> Result<TranslatedResourceScene, BundleError> {
     validate_capture_with_limits(capture, limits)?;
+    translate_valid(capture)
+}
+/// A capture that passed [`validate_capture`], and cannot change afterwards.
+#[derive(Clone, Debug)]
+pub struct CheckedCapture(PortablePaintCapture);
+impl CheckedCapture {
+    pub fn new(capture: PortablePaintCapture) -> Result<Self, BundleError> {
+        validate_capture(&capture)?;
+        Ok(Self(capture))
+    }
+    pub fn translate(&self) -> Result<TranslatedResourceScene, BundleError> {
+        translate_valid(&self.0)
+    }
+    pub fn into_inner(self) -> PortablePaintCapture {
+        self.0
+    }
+}
+impl std::ops::Deref for CheckedCapture {
+    type Target = PortablePaintCapture;
+    fn deref(&self) -> &PortablePaintCapture {
+        &self.0
+    }
+}
+fn translate_valid(
+    capture: &PortablePaintCapture,
+) -> Result<TranslatedResourceScene, BundleError> {
     let output =
         crate::translate_envelope_with_external_textures(&capture.envelope).map_err(|e| {
             BundleError::InvalidEnvelope {

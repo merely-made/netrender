@@ -156,6 +156,32 @@ impl SparseFragmentRegistry {
         backend: VelloBackend,
         limits: SparseResourceLimits,
     ) -> Result<Scene, SparseSessionError> {
+        let result = self.expand(scene, backend, limits)?;
+        super::validate_scene_operations(backend, &result, true)?;
+        validate::scene(&result, limits)?;
+        Ok(result)
+    }
+
+    /// [`Self::resolve`] followed by [`place_scene`], checking only the scene
+    /// that comes out.
+    pub fn resolve_placed(
+        &self,
+        scene: &Scene,
+        viewport: [u32; 2],
+        placement: &Transform,
+        backend: VelloBackend,
+        limits: SparseResourceLimits,
+    ) -> Result<Scene, SparseSessionError> {
+        let expanded = self.expand(scene, backend, limits)?;
+        place_scene(expanded, viewport, placement, backend, limits)
+    }
+
+    fn expand(
+        &self,
+        scene: &Scene,
+        backend: VelloBackend,
+        limits: SparseResourceLimits,
+    ) -> Result<Scene, SparseSessionError> {
         if backend == VelloBackend::Classic {
             return Err(invalid("sparse fragment resolution requires CPU or Hybrid"));
         }
@@ -227,8 +253,6 @@ impl SparseFragmentRegistry {
                 result.ops.push(op.clone());
             }
         }
-        super::validate_scene_operations(backend, &result, true)?;
-        validate::scene(&result, limits)?;
         Ok(result)
     }
 }
