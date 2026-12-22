@@ -370,7 +370,9 @@ mod sessions;
     feature = "vello-hybrid",
     feature = "vello-webgl"
 ))]
-pub use fragments::{SparseFragmentLimits, SparseFragmentRegistry, SparseFragmentStats};
+pub use fragments::{
+    SparseFragmentLimits, SparseFragmentRegistry, SparseFragmentStats, place_scene,
+};
 #[cfg(any(
     feature = "vello-cpu",
     feature = "vello-hybrid",

@@ -120,44 +120,7 @@ impl SparseFragmentRegistry {
         id: Option<FragmentId>,
         fragment: &SceneFragment,
     ) -> Result<(), SparseSessionError> {
-        if fragment
-            .transforms
-            .first()
-            .is_none_or(|t| t.m != Transform::IDENTITY.m)
-            || fragment
-                .fonts
-                .first()
-                .is_none_or(|font| !font.data.as_ref().is_empty())
-        {
-            return Err(invalid(
-                "fragment requires identity transform and empty font sentinel at index 0",
-            ));
-        }
-        if fragment.has_nested_retained_placement() {
-            return Err(invalid("nested retained fragments are not supported"));
-        }
-        let mut depth = 0usize;
-        for op in &fragment.ops {
-            if transform_id(op).is_some_and(|id| id as usize >= fragment.transforms.len()) {
-                return Err(invalid("fragment references a missing local transform"));
-            }
-            match op {
-                SceneOp::GlyphRun(run)
-                    if run.font_id == 0 || run.font_id as usize >= fragment.fonts.len() =>
-                {
-                    return Err(invalid("fragment references a missing local font"))
-                }
-                SceneOp::PushLayer(_) => depth += 1,
-                SceneOp::PopLayer if depth == 0 => {
-                    return Err(invalid("fragment layers are unbalanced"))
-                }
-                SceneOp::PopLayer => depth -= 1,
-                _ => {}
-            }
-        }
-        if depth != 0 {
-            return Err(invalid("fragment layers are unbalanced"));
-        }
+        check_fragment(fragment)?;
         let mut stats = SparseFragmentStats::default();
         for (key, entry) in &self.entries {
             if Some(*key) != id {
@@ -243,11 +206,7 @@ impl SparseFragmentRegistry {
                         .saturating_add(entry.fragment.ops.len().saturating_mul(2)),
                     limits.max_ops,
                 )?;
-                let mut local = Scene::new(scene.viewport_width, scene.viewport_height);
-                local.append_fragment(entry.fragment.clone());
-                super::validate_scene_operations(backend, &local, true)?;
-                validate::scene(&local, limits)?;
-                let mut fragment = entry.fragment.clone();
+                let fragment = entry.fragment.clone();
                 for (key, source) in &fragment.image_sources {
                     if let Some(old) = result.image_sources.get(key) {
                         if old.width != source.width
@@ -263,32 +222,7 @@ impl SparseFragmentRegistry {
                     }
                 }
                 let placement = scene.transforms[placed.transform_id as usize];
-                fragment.transforms = std::iter::once(Transform::IDENTITY)
-                    .chain(
-                        fragment
-                            .transforms
-                            .iter()
-                            .map(|local| local.then(&placement)),
-                    )
-                    .collect();
-                let mut ops = Vec::new();
-                for mut inner in fragment.ops {
-                    if let Some(id) = transform_id_mut(&mut inner) {
-                        *id += 1;
-                    }
-                    let clip = take_clip(&mut inner);
-                    if let Some(clip) = &clip {
-                        let mut layer = SceneLayer::clip(clip.clone());
-                        layer.transform_id = 1;
-                        ops.push(SceneOp::PushLayer(layer));
-                    }
-                    ops.push(inner);
-                    if clip.is_some() {
-                        ops.push(SceneOp::PopLayer);
-                    }
-                }
-                fragment.ops = ops;
-                result.append_fragment(fragment);
+                result.append_fragment(place(fragment, &placement));
             } else {
                 result.ops.push(op.clone());
             }
@@ -297,6 +231,107 @@ impl SparseFragmentRegistry {
         validate::scene(&result, limits)?;
         Ok(result)
     }
+}
+
+pub fn place_scene(
+    mut scene: Scene,
+    viewport: [u32; 2],
+    placement: &Transform,
+    backend: VelloBackend,
+    limits: SparseResourceLimits,
+) -> Result<Scene, SparseSessionError> {
+    if backend == VelloBackend::Classic {
+        return Err(invalid("scene placement requires CPU or Hybrid"));
+    }
+    let cost = complexity(&scene).saturating_add(scene.ops.len().saturating_mul(2));
+    check_budget("expanded scene complexity", cost, limits.max_ops)?;
+    let mut result = Scene::new(viewport[0], viewport[1]);
+    result.root_alpha = std::mem::replace(&mut scene.root_alpha, 1.0);
+    result.root_blend_mode = std::mem::replace(
+        &mut scene.root_blend_mode,
+        crate::scene::SceneBlendMode::Normal,
+    );
+    if !scene.compositor_surfaces.is_empty() {
+        return Err(invalid("a placed scene cannot declare native surfaces"));
+    }
+    let fragment = SceneFragment::from_scene(scene);
+    check_fragment(&fragment)?;
+    result.append_fragment(place(fragment, placement));
+    super::validate_scene_operations(backend, &result, true)?;
+    validate::scene(&result, limits)?;
+    Ok(result)
+}
+
+fn check_fragment(fragment: &SceneFragment) -> Result<(), SparseSessionError> {
+    if fragment
+        .transforms
+        .first()
+        .is_none_or(|t| t.m != Transform::IDENTITY.m)
+        || fragment
+            .fonts
+            .first()
+            .is_none_or(|font| !font.data.as_ref().is_empty())
+    {
+        return Err(invalid(
+            "fragment requires identity transform and empty font sentinel at index 0",
+        ));
+    }
+    if fragment.has_nested_retained_placement() {
+        return Err(invalid("nested retained fragments are not supported"));
+    }
+    let mut depth = 0usize;
+    for op in &fragment.ops {
+        if transform_id(op).is_some_and(|id| id as usize >= fragment.transforms.len()) {
+            return Err(invalid("fragment references a missing local transform"));
+        }
+        match op {
+            SceneOp::GlyphRun(run)
+                if run.font_id == 0 || run.font_id as usize >= fragment.fonts.len() =>
+            {
+                return Err(invalid("fragment references a missing local font"));
+            }
+            SceneOp::PushLayer(_) => depth += 1,
+            SceneOp::PopLayer if depth == 0 => {
+                return Err(invalid("fragment layers are unbalanced"));
+            }
+            SceneOp::PopLayer => depth -= 1,
+            _ => {}
+        }
+    }
+    if depth != 0 {
+        return Err(invalid("fragment layers are unbalanced"));
+    }
+    Ok(())
+}
+
+fn place(mut fragment: SceneFragment, placement: &Transform) -> SceneFragment {
+    fragment.transforms = std::iter::once(Transform::IDENTITY)
+        .chain(
+            fragment
+                .transforms
+                .iter()
+                .map(|local| local.then(placement)),
+        )
+        .collect();
+    let mut ops = Vec::with_capacity(fragment.ops.len());
+    for mut op in fragment.ops {
+        if let Some(id) = transform_id_mut(&mut op) {
+            *id += 1;
+        }
+        let clip = take_clip(&mut op);
+        let clipped = clip.is_some();
+        if let Some(clip) = clip {
+            let mut layer = SceneLayer::clip(clip);
+            layer.transform_id = 1;
+            ops.push(SceneOp::PushLayer(layer));
+        }
+        ops.push(op);
+        if clipped {
+            ops.push(SceneOp::PopLayer);
+        }
+    }
+    fragment.ops = ops;
+    fragment
 }
 
 fn invalid(reason: &'static str) -> SparseSessionError {

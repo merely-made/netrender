@@ -2,7 +2,7 @@
 use netrender::{Scene, SceneFragment, SceneOp, SceneLayer, SceneFilter, Transform};
 use netrender::vello_backends::{
     SparseFragmentRegistry, SparseFragmentLimits, SparseResourceLimits, SparseSessionError,
-    VelloBackend,
+    VelloBackend, place_scene,
 };
 
 fn registry() -> SparseFragmentRegistry {
@@ -344,4 +344,44 @@ mod cpu {
         malformed.place_fragment(id, Transform::IDENTITY);
         assert!(resolve(&registry, &malformed).is_err());
     }
+}
+
+#[test]
+fn placing_a_resolved_scene_matches_a_second_resolve() {
+    let mut scene = Scene::new(32, 32);
+    scene.push_rect(1., 1., 9., 9., [1., 0., 0., 1.]);
+    scene.push_rect_clipped(2., 2., 20., 20., [0., 1., 0., 1.], 0, [4., 4., 12., 12.]);
+    scene.ops.push(SceneOp::PushLayer(SceneLayer::alpha(0.5)));
+    scene.push_rect(3., 3., 5., 5., [0., 0., 1., 1.]);
+    scene.ops.push(SceneOp::PopLayer);
+    let mut double = Transform::IDENTITY;
+    double.m[0] = 2.;
+    double.m[5] = 2.;
+
+    let mut registry = registry();
+    let id = registry
+        .register_fragment(SceneFragment::from_scene(scene.clone()))
+        .unwrap();
+    let mut frame = Scene::new(64, 64);
+    frame.root_alpha = 0.25;
+    frame.place_fragment(id, double);
+    let resolved = resolve(&registry, &frame).unwrap();
+
+    scene.root_alpha = 0.25;
+    let place = |scene| {
+        place_scene(
+            scene,
+            [64, 64],
+            &double,
+            VelloBackend::Cpu,
+            SparseResourceLimits::default(),
+        )
+    };
+    let placed = place(scene.clone()).unwrap();
+    assert_eq!(format!("{:?}", placed.ops), format!("{:?}", resolved.ops)
+        .replace("transform_id: 2", "transform_id: 1"));
+    assert_eq!(placed.root_alpha, 0.25);
+
+    scene.ops.push(SceneOp::PopLayer);
+    assert!(place(scene).is_err());
 }
