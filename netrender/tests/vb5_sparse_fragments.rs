@@ -358,36 +358,43 @@ fn placing_a_resolved_scene_matches_a_second_resolve() {
     double.m[0] = 2.;
     double.m[5] = 2.;
 
-    let mut registry = registry();
-    let id = registry
-        .register_fragment(SceneFragment::from_scene(scene.clone()))
-        .unwrap();
-    let mut frame = Scene::new(64, 64);
-    frame.root_alpha = 0.25;
-    frame.place_fragment(id, double);
-    let resolved = resolve(&registry, &frame).unwrap();
-
-    let resolve_placed = |frame: &Scene| {
-        registry.resolve_placed(
-            frame,
+    let place_copies = |copies: usize, unbalanced: bool| {
+        let mut registry = registry();
+        let id = registry
+            .register_fragment(SceneFragment::from_scene(scene.clone()))
+            .unwrap();
+        let mut frame = Scene::new(64, 64);
+        frame.root_alpha = 0.25;
+        for _ in 0..copies {
+            frame.place_fragment(id, double);
+        }
+        if unbalanced {
+            frame.ops.push(SceneOp::PopLayer);
+        }
+        let resolved = resolve(&registry, &frame);
+        let once = registry.resolve_placed(
+            &frame,
+            [128, 128],
+            &double,
+            VelloBackend::Cpu,
+            SparseResourceLimits::default(),
+        );
+        (resolved, once)
+    };
+    for copies in 1..=2 {
+        let (resolved, once) = place_copies(copies, false);
+        let twice = place_scene(
+            resolved.unwrap(),
             [128, 128],
             &double,
             VelloBackend::Cpu,
             SparseResourceLimits::default(),
         )
-    };
-    let once = resolve_placed(&frame).unwrap();
-    let twice = place_scene(
-        resolved.clone(),
-        [128, 128],
-        &double,
-        VelloBackend::Cpu,
-        SparseResourceLimits::default(),
-    )
-    .unwrap();
-    assert_eq!(format!("{once:?}"), format!("{twice:?}"));
-    frame.ops.push(SceneOp::PopLayer);
-    assert!(resolve_placed(&frame).is_err());
+        .unwrap();
+        assert_eq!(format!("{:?}", once.unwrap()), format!("{twice:?}"));
+    }
+    assert!(place_copies(1, true).1.is_err());
+    let resolved = place_copies(1, false).0.unwrap();
 
     scene.root_alpha = 0.25;
     let place = |scene| {

@@ -332,7 +332,7 @@ fn fixture() -> PortablePaintCapture {
             layout_scale: 1.0,
             alpha: ResourceAlpha::Straight,
             encoding: ResourceEncoding::Srgb,
-            scene: source,
+            scene: std::sync::Arc::new(source),
         }],
     }
 }

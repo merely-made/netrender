@@ -32,7 +32,7 @@ pub struct ProducerSource {
     pub layout_scale: f32,
     pub alpha: ResourceAlpha,
     pub encoding: ResourceEncoding,
-    pub scene: Scene,
+    pub scene: std::sync::Arc<Scene>,
 }
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct PortablePaintCapture {
@@ -1150,9 +1150,7 @@ impl std::ops::Deref for CheckedCapture {
         &self.0
     }
 }
-fn translate_valid(
-    capture: &PortablePaintCapture,
-) -> Result<TranslatedResourceScene, BundleError> {
+fn translate_valid(capture: &PortablePaintCapture) -> Result<TranslatedResourceScene, BundleError> {
     let output =
         crate::translate_envelope_with_external_textures(&capture.envelope).map_err(|e| {
             BundleError::InvalidEnvelope {

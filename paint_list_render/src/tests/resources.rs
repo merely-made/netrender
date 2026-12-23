@@ -70,7 +70,8 @@ fn merge_namespaces_colliding_font_keys() {
             images: &[],
         },
     ];
-    let (commands, fonts, images) = merge_layers(&layers);
+    let merged = merge_layers(&layers);
+    let (commands, fonts, images) = (merged.commands(), &merged.fonts, &merged.images);
 
     assert!(images.is_empty());
     assert_eq!(fonts.len(), 2, "both fonts survive the merge");
@@ -134,7 +135,8 @@ fn composite_images_remap_keys_without_copying_pixels() {
         },
     ];
 
-    let (commands, _, images) = merge_layers(&layers);
+    let merged = merge_layers(&layers);
+    let (commands, images) = (merged.commands(), &merged.images);
     assert_ne!(images[0].key, images[1].key);
     assert!(Arc::ptr_eq(&images[0].data, &pixels_a));
     assert!(Arc::ptr_eq(&images[1].data, &pixels_b));

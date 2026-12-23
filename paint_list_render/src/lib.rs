@@ -1,3 +1,4 @@
+use std::borrow::Borrow;
 use std::collections::HashMap;
 use std::fmt;
 
@@ -13,6 +14,7 @@ pub mod bundle;
 mod composite;
 mod convert;
 mod emit;
+mod rounded;
 
 #[cfg(test)]
 mod tests;
@@ -20,6 +22,7 @@ mod tests;
 use composite::{register_fonts, register_images};
 use convert::*;
 use emit::*;
+use rounded::rounded_fill;
 pub use composite::{composite_paint_layers, CompositeLayer};
 #[derive(Clone, Debug)]
 pub struct ExternalTextureDraw {
@@ -61,13 +64,15 @@ impl fmt::Display for TranslationError {
 
 impl std::error::Error for TranslationError {}
 
-fn preflight_backdrop(
+fn preflight_backdrop<C: Borrow<PaintCmd>>(
     viewport: ple::DeviceIntSize,
-    commands: &[PaintCmd],
+    commands: &[C],
     check_all_scopes: bool,
 ) -> Result<(), TranslationError> {
     if !check_all_scopes
-        && !commands.iter().any(|c| matches!(c, PaintCmd::DrawBackdropBlur(_)))
+        && !commands
+            .iter()
+            .any(|c| matches!(c.borrow(), PaintCmd::DrawBackdropBlur(_)))
     {
         return Ok(());
     }
@@ -76,7 +81,7 @@ fn preflight_backdrop(
     let mut seen = false;
     for (command, cmd) in commands.iter().enumerate() {
         let bad = |reason| TranslationError { command, reason };
-        match cmd {
+        match cmd.borrow() {
             PaintCmd::PushTransform(_) => transforms += 1,
             PaintCmd::PopTransform => {
                 transforms = transforms
@@ -130,13 +135,13 @@ fn preflight_backdrop(
     Ok(())
 }
 
-fn preflight_borders(
-    commands: &[PaintCmd],
+fn preflight_borders<C: Borrow<PaintCmd>>(
+    commands: &[C],
     images: &[ImageResource],
     mode: TranslationMode,
 ) -> Result<(), TranslationError> {
     for (command, cmd) in commands.iter().enumerate() {
-        let PaintCmd::DrawBorder(border) = cmd else {
+        let PaintCmd::DrawBorder(border) = cmd.borrow() else {
             continue;
         };
         let reason = match &border.details {

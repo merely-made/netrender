@@ -156,105 +156,117 @@ impl SparseFragmentRegistry {
         backend: VelloBackend,
         limits: SparseResourceLimits,
     ) -> Result<Scene, SparseSessionError> {
-        let result = self.expand(scene, backend, limits)?;
+        let result = expand(scene, backend, limits, |id, _| self.fragment(id).cloned())?;
         super::validate_scene_operations(backend, &result, true)?;
         validate::scene(&result, limits)?;
         Ok(result)
     }
 
     /// [`Self::resolve`] followed by [`place_scene`], checking only the scene
-    /// that comes out.
+    /// that comes out. Fragments move into that scene instead of being copied.
     pub fn resolve_placed(
-        &self,
+        mut self,
         scene: &Scene,
         viewport: [u32; 2],
         placement: &Transform,
         backend: VelloBackend,
         limits: SparseResourceLimits,
     ) -> Result<Scene, SparseSessionError> {
-        let expanded = self.expand(scene, backend, limits)?;
+        let expanded = expand(scene, backend, limits, |id, placed_again| {
+            if placed_again {
+                self.fragment(id).cloned()
+            } else {
+                self.entries.remove(&id).map(|entry| entry.fragment)
+            }
+        })?;
         place_scene(expanded, viewport, placement, backend, limits)
     }
 
-    fn expand(
-        &self,
-        scene: &Scene,
-        backend: VelloBackend,
-        limits: SparseResourceLimits,
-    ) -> Result<Scene, SparseSessionError> {
-        if backend == VelloBackend::Classic {
-            return Err(invalid("sparse fragment resolution requires CPU or Hybrid"));
-        }
-        if scene
-            .transforms
+    fn fragment(&self, id: FragmentId) -> Option<&SceneFragment> {
+        self.entries.get(&id).map(|entry| &entry.fragment)
+    }
+}
+
+/// Puts every placed fragment's drawing into one scene. `fragment` is told whether the same
+/// fragment is placed again further on.
+fn expand(
+    scene: &Scene,
+    backend: VelloBackend,
+    limits: SparseResourceLimits,
+    mut fragment: impl FnMut(FragmentId, bool) -> Option<SceneFragment>,
+) -> Result<Scene, SparseSessionError> {
+    if backend == VelloBackend::Classic {
+        return Err(invalid("sparse fragment resolution requires CPU or Hybrid"));
+    }
+    if scene
+        .transforms
+        .first()
+        .is_none_or(|t| t.m != Transform::IDENTITY.m)
+        || scene
+            .fonts
             .first()
-            .is_none_or(|t| t.m != Transform::IDENTITY.m)
-            || scene
-                .fonts
-                .first()
-                .is_none_or(|font| !font.data.as_ref().is_empty())
+            .is_none_or(|font| !font.data.as_ref().is_empty())
+    {
+        return Err(invalid(
+            "parent requires identity transform and empty font sentinel at index 0",
+        ));
+    }
+    check_budget(
+        "expanded scene complexity",
+        complexity(scene),
+        limits.max_ops,
+    )?;
+    for op in &scene.ops {
+        if matches!(op, SceneOp::GlyphRun(run) if run.font_id == 0 || run.font_id as usize >= scene.fonts.len())
         {
-            return Err(invalid(
-                "parent requires identity transform and empty font sentinel at index 0",
-            ));
+            return Err(invalid("parent references a missing font"));
         }
-        check_budget(
-            "expanded scene complexity",
-            complexity(scene),
-            limits.max_ops,
-        )?;
-        for op in &scene.ops {
-            if matches!(op, SceneOp::GlyphRun(run) if run.font_id == 0 || run.font_id as usize >= scene.fonts.len())
-            {
-                return Err(invalid("parent references a missing font"));
-            }
-            if transform_id(op).is_some_and(|id| id as usize >= scene.transforms.len()) {
-                return Err(invalid("parent references a missing transform"));
-            }
+        if transform_id(op).is_some_and(|id| id as usize >= scene.transforms.len()) {
+            return Err(invalid("parent references a missing transform"));
         }
-        let mut result = scene.clone();
-        result.ops.retain(|op| !matches!(op, SceneOp::Fragment(_)));
-        super::validate_scene_operations(backend, &result, true)?;
-        validate::scene(&result, limits)?;
-        result.ops.clear();
-        for op in &scene.ops {
-            if let SceneOp::Fragment(placed) = op {
-                let entry = self
-                    .entries
-                    .get(&placed.id)
-                    .ok_or(SparseSessionError::MissingFragment { id: placed.id })?;
-                let mut cost = SparseFragmentStats::default();
-                add_stats(&mut cost, &entry.fragment);
-                check_budget(
-                    "expanded fragment complexity",
-                    complexity(&result)
-                        .saturating_add(cost.complexity)
-                        .saturating_add(entry.fragment.ops.len().saturating_mul(2)),
-                    limits.max_ops,
-                )?;
-                let fragment = entry.fragment.clone();
-                for (key, source) in &fragment.image_sources {
-                    if let Some(old) = result.image_sources.get(key) {
-                        if old.width != source.width
-                            || old.height != source.height
-                            || old.data.id() != source.data.id()
-                            || old.data.as_ref() != source.data.as_ref()
-                        {
-                            return Err(SparseSessionError::InvalidImage {
-                                key: *key,
-                                reason: "conflicting parent/fragment image definitions",
-                            });
-                        }
+    }
+    let mut result = scene.clone();
+    result.ops.retain(|op| !matches!(op, SceneOp::Fragment(_)));
+    super::validate_scene_operations(backend, &result, true)?;
+    validate::scene(&result, limits)?;
+    result.ops.clear();
+    for (index, op) in scene.ops.iter().enumerate() {
+        if let SceneOp::Fragment(placed) = op {
+            let placed_again = scene.ops[index + 1..]
+                .iter()
+                .any(|later| matches!(later, SceneOp::Fragment(other) if other.id == placed.id));
+            let fragment = fragment(placed.id, placed_again)
+                .ok_or(SparseSessionError::MissingFragment { id: placed.id })?;
+            let mut cost = SparseFragmentStats::default();
+            add_stats(&mut cost, &fragment);
+            check_budget(
+                "expanded fragment complexity",
+                complexity(&result)
+                    .saturating_add(cost.complexity)
+                    .saturating_add(fragment.ops.len().saturating_mul(2)),
+                limits.max_ops,
+            )?;
+            for (key, source) in &fragment.image_sources {
+                if let Some(old) = result.image_sources.get(key) {
+                    if old.width != source.width
+                        || old.height != source.height
+                        || old.data.id() != source.data.id()
+                        || old.data.as_ref() != source.data.as_ref()
+                    {
+                        return Err(SparseSessionError::InvalidImage {
+                            key: *key,
+                            reason: "conflicting parent/fragment image definitions",
+                        });
                     }
                 }
-                let placement = scene.transforms[placed.transform_id as usize];
-                result.append_fragment(place(fragment, &placement));
-            } else {
-                result.ops.push(op.clone());
             }
+            let placement = scene.transforms[placed.transform_id as usize];
+            result.append_fragment(place(fragment, &placement));
+        } else {
+            result.ops.push(op.clone());
         }
-        Ok(result)
     }
+    Ok(result)
 }
 
 pub fn place_scene(

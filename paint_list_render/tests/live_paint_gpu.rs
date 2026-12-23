@@ -1,8 +1,9 @@
 use netrender::{ColorLoad, NetrenderOptions, Renderer, Scene, boot, create_netrender_instance};
 use paint_list_api::{
-    AlphaType, BorderRadius, BoxShadowClipMode, ColorF, CommonPlacement, DeviceIntSize, EngineId,
-    IdNamespace, ImageItem, ImageKey, ImageRendering, ImageResource, LayoutPoint, LayoutRect,
-    LayoutSize, LayoutVector2D, PaintCmd, PaintEnvelope, RectItem, ShadowItem,
+    AlphaType, BorderRadius, BoxShadowClipMode, ClipKind, ClipSpec, ColorF, CommonPlacement,
+    DeviceIntSize, EngineId, IdNamespace, ImageItem, ImageKey, ImageRendering, ImageResource,
+    LayoutPoint, LayoutRect, LayoutSize, LayoutVector2D, PaintCmd, PaintEnvelope, RectItem,
+    ShadowItem,
 };
 use paint_list_render::{translate_live_paint_list, translate_paint_cmds_to_fragment};
 use std::sync::Arc;
@@ -110,6 +111,51 @@ fn translated_images_reuse_tiles_and_redraw_on_replacement_and_removal() {
     assert_eq!(renderer.vello_last_dirty_count(), Some(1));
     assert_eq!(pixel(&frame(None), 16, 16), [255; 4]);
     assert_eq!(renderer.vello_last_dirty_count(), Some(1));
+}
+
+#[test]
+fn a_rounded_background_is_one_shape_that_looks_like_its_clip_layer() {
+    let renderer = renderer();
+    let corner = |radius| LayoutSize::new(radius, radius);
+    let area = bounds(10.0, 14.0, 74.0, 62.0);
+    let clip = PaintCmd::PushClip(ClipSpec {
+        kind: ClipKind::RoundedRect {
+            rect: area,
+            radius: BorderRadius {
+                top_left: corner(4.0),
+                top_right: corner(0.0),
+                bottom_right: corner(18.0),
+                bottom_left: corner(200.0),
+            },
+            clip_out: false,
+        },
+    });
+    let fill = |color| {
+        PaintCmd::DrawRect(RectItem {
+            placement: CommonPlacement::new(area),
+            color,
+        })
+    };
+    let blue = fill(ColorF::new(0.0, 0.0, 1.0, 0.75));
+    let clear = fill(ColorF::new(0.0, 0.0, 0.0, 0.0));
+    let scene = |commands| {
+        translate_live_paint_list(&envelope(commands, vec![]))
+            .unwrap()
+            .scene
+    };
+    let shape = scene(vec![clip.clone(), blue.clone(), PaintCmd::PopClip]);
+    let layer = scene(vec![clip, blue, clear, PaintCmd::PopClip]);
+    assert_eq!((shape.ops.len(), layer.ops.len()), (1, 4));
+
+    let (shape, layer) = (render(&renderer, &shape), render(&renderer, &layer));
+    let furthest = shape.iter().zip(&layer).map(|(a, b)| a.abs_diff(*b)).max();
+    assert!(furthest <= Some(2), "channels differ by {furthest:?}");
+    assert_eq!(
+        pixel(&shape, 73, 15),
+        pixel(&shape, 40, 40),
+        "a sharp corner"
+    );
+    assert_eq!(pixel(&shape, 11, 61), [255; 4], "a round corner");
 }
 
 #[test]

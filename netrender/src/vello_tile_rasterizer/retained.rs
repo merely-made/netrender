@@ -1,7 +1,7 @@
-use std::collections::hash_map::DefaultHasher;
 use std::collections::HashMap;
 use std::hash::Hasher;
 
+use crate::tile_cache::{SceneHasher, scene_hasher};
 use peniko::kurbo::{Affine, Rect};
 use peniko::{Fill, Mix};
 
@@ -99,7 +99,7 @@ pub(super) fn has_fragments(scene: &Scene) -> bool {
 }
 
 fn frame_signature(scene: &Scene, state: &RetainedState) -> u64 {
-    let mut h = DefaultHasher::new();
+    let mut h = scene_hasher();
     h.write_u32(scene.viewport_width);
     h.write_u32(scene.viewport_height);
     h.write_u32(scene.root_alpha.to_bits());
@@ -135,7 +135,7 @@ fn frame_signature(scene: &Scene, state: &RetainedState) -> u64 {
     h.finish()
 }
 
-fn hash_matrix(h: &mut DefaultHasher, t: &Transform) {
+fn hash_matrix(h: &mut SceneHasher, t: &Transform) {
     for v in t.m {
         h.write_u32(v.to_bits());
     }

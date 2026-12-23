@@ -31,6 +31,7 @@ vello-all = ["vello-cpu", "vello-gpu"]
 paint_list_api = { version = "0.2.0", path = "../paint_list_api" }
 log.workspace = true
 tracing = "0.1"
+foldhash = { version = "0.2", default-features = false }
 wgpu = { workspace = true, features = ["std", "parking_lot", "wgsl"], optional = true }
 netrender_device = { version = "0.2.1", path = "../netrender_device", default-features = false }
 vello = { workspace = true, features = ["wgpu", "bump_estimate"], optional = true }

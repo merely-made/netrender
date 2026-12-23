@@ -17,7 +17,7 @@ resource-bundle = ["netrender/serde", "dep:serde", "dep:serde_json", "dep:postca
 log.workspace = true
 netrender = { version = "0.3.0", path = "../netrender", default-features = false }
 paint_list_api = { version = "0.2.0", path = "../paint_list_api" }
-serde = { workspace = true, optional = true }
+serde = { workspace = true, optional = true, features = ["rc"] }
 serde_json = { version = "1", optional = true }
 postcard = { version = "1", features = ["alloc"], optional = true }
 sha2 = { version = "0.11", optional = true }

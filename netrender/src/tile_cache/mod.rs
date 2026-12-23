@@ -7,6 +7,12 @@ use crate::scene::{
 mod hash;
 mod index;
 pub(crate) mod op_hash;
+#[cfg_attr(not(feature = "wgpu"), allow(unused_imports))]
+pub(crate) use hash::{SceneHasher, scene_hasher};
+#[cfg(feature = "wgpu")]
+mod whole;
+#[cfg(feature = "wgpu")]
+pub(crate) use whole::ops_in_view;
 use index::{FrameIndex, TileGrid};
 pub type TileCoord = (i32, i32);
 

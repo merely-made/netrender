@@ -14,6 +14,7 @@ use crate::vello_rasterizer::{
 };
 
 mod master;
+mod motion;
 mod retained;
 mod diagnostics;
 
@@ -33,6 +34,8 @@ pub struct VelloTileRasterizer {
     live_texture_registrations: usize,
     last_dirty_count: usize,
     last_dirty_tiles: Vec<TileCoord>,
+    motion: motion::Motion,
+    drew_whole: bool,
     master_pool: Option<MasterEntry>,
     master_allocations: usize,
     compositor_state: CompositorState,
@@ -69,6 +72,8 @@ impl VelloTileRasterizer {
             live_texture_registrations: 0,
             last_dirty_count: 0,
             last_dirty_tiles: Vec::new(),
+            motion: motion::Motion::default(),
+            drew_whole: false,
             master_pool: None,
             master_allocations: 0,
             compositor_state: CompositorState::default(),
@@ -149,7 +154,7 @@ impl VelloTileRasterizer {
     ) -> Vec<LayerPresent> {
         let mw = scene.viewport_width as f32;
         let mh = scene.viewport_height as f32;
-        let all_dirty = segmented || self.compositor_state.was_segmented;
+        let all_dirty = segmented || self.compositor_state.was_segmented || self.drew_whole;
         scene
             .compositor_surfaces
             .iter()

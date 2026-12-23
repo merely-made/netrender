@@ -3,8 +3,8 @@ use std::sync::Arc;
 
 use netrender::{FontBlob, FontId, ImageData, ImageKey as NrImageKey, Scene, peniko};
 use paint_list_api::{FontInstanceKey, FontResource, IdNamespace, ImageKey, ImageResource, PaintCmd};
-use crate::translate_paint_cmd_stream;
-use crate::{TranslatedDisplayList, TranslationError};
+use crate::stream::translate_stream;
+use crate::{TranslatedDisplayList, TranslationError, TranslationMode};
 
 const COMPOSITE_NAMESPACE_BASE: u32 = 0xC000_0000;
 
@@ -29,14 +29,44 @@ pub fn composite_paint_layers(
     viewport: paint_list_api::DeviceIntSize,
     layers: &[CompositeLayer<'_>],
 ) -> Result<TranslatedDisplayList, TranslationError> {
-    let (commands, fonts, images) = merge_layers(layers);
-    translate_paint_cmd_stream(viewport, &commands, &fonts, &images)
+    let merged = merge_layers(layers);
+    translate_stream(
+        viewport,
+        &merged.commands(),
+        &merged.fonts,
+        &merged.images,
+        TranslationMode::Portable,
+    )
 }
 
-pub(crate) fn merge_layers(
-    layers: &[CompositeLayer<'_>],
-) -> (Vec<PaintCmd>, Vec<FontResource>, Vec<ImageResource>) {
-    let mut commands: Vec<PaintCmd> = Vec::new();
+/// Layers read as one list. Only a command whose font or image needs a new key is copied.
+pub(crate) struct MergedLayers<'a> {
+    order: Vec<Merged<'a>>,
+    rekeyed: Vec<PaintCmd>,
+    pub(crate) fonts: Vec<FontResource>,
+    pub(crate) images: Vec<ImageResource>,
+}
+
+enum Merged<'a> {
+    AsGiven(&'a PaintCmd),
+    Rekeyed(usize),
+}
+
+impl MergedLayers<'_> {
+    pub(crate) fn commands(&self) -> Vec<&PaintCmd> {
+        self.order
+            .iter()
+            .map(|command| match command {
+                Merged::AsGiven(command) => *command,
+                Merged::Rekeyed(index) => &self.rekeyed[*index],
+            })
+            .collect()
+    }
+}
+
+pub(crate) fn merge_layers<'a>(layers: &[CompositeLayer<'a>]) -> MergedLayers<'a> {
+    let mut order = Vec::with_capacity(layers.iter().map(|layer| layer.commands.len()).sum());
+    let mut rekeyed: Vec<PaintCmd> = Vec::new();
     let mut fonts: Vec<FontResource> = Vec::new();
     let mut images: Vec<ImageResource> = Vec::new();
 
@@ -65,46 +95,51 @@ pub(crate) fn merge_layers(
             });
         }
 
-        if font_remap.is_empty() && image_remap.is_empty() {
-            commands.extend_from_slice(layer.commands);
-        } else {
-            commands.extend(
-                layer
-                    .commands
-                    .iter()
-                    .map(|cmd| remap_cmd_keys(cmd, &font_remap, &image_remap)),
-            );
+        for command in layer.commands {
+            match rekey(command, &font_remap, &image_remap) {
+                Some(command) => {
+                    order.push(Merged::Rekeyed(rekeyed.len()));
+                    rekeyed.push(command);
+                }
+                None => order.push(Merged::AsGiven(command)),
+            }
         }
     }
 
-    (commands, fonts, images)
+    MergedLayers {
+        order,
+        rekeyed,
+        fonts,
+        images,
+    }
 }
 
-fn remap_cmd_keys(
-    cmd: &PaintCmd,
+fn rekey(
+    command: &PaintCmd,
     fonts: &HashMap<FontInstanceKey, FontInstanceKey>,
     images: &HashMap<ImageKey, ImageKey>,
-) -> PaintCmd {
-    let mut c = cmd.clone();
-    match &mut c {
-        PaintCmd::DrawText(t) => {
-            if let Some(&new_key) = fonts.get(&t.font_instance) {
-                t.font_instance = new_key;
-            }
+) -> Option<PaintCmd> {
+    Some(match command {
+        PaintCmd::DrawText(text) => {
+            let font_instance = *fonts.get(&text.font_instance)?;
+            let mut text = text.clone();
+            text.font_instance = font_instance;
+            PaintCmd::DrawText(text)
         }
-        PaintCmd::DrawImage(it) => {
-            if let Some(&new_key) = images.get(&it.image_key) {
-                it.image_key = new_key;
-            }
+        PaintCmd::DrawImage(image) => {
+            let image_key = *images.get(&image.image_key)?;
+            let mut image = image.clone();
+            image.image_key = image_key;
+            PaintCmd::DrawImage(image)
         }
-        PaintCmd::DrawRepeatingImage(it) => {
-            if let Some(&new_key) = images.get(&it.image_key) {
-                it.image_key = new_key;
-            }
+        PaintCmd::DrawRepeatingImage(image) => {
+            let image_key = *images.get(&image.image_key)?;
+            let mut image = image.clone();
+            image.image_key = image_key;
+            PaintCmd::DrawRepeatingImage(image)
         }
-        _ => {}
-    }
-    c
+        _ => return None,
+    })
 }
 
 pub(crate) fn register_fonts(

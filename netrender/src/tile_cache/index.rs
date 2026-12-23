@@ -1,6 +1,6 @@
-use std::collections::hash_map::DefaultHasher;
 use std::hash::Hasher;
 
+use super::hash::{SceneHasher, scene_hasher};
 use crate::scene::{Scene, SceneOp};
 
 use super::hash::{
@@ -68,8 +68,8 @@ pub(super) struct FrameIndex {
     prefix: u64,
 }
 
-fn digest(aabb: [f32; 4], fields: impl FnOnce(&mut DefaultHasher)) -> u64 {
-    let mut h = DefaultHasher::new();
+fn digest(aabb: [f32; 4], fields: impl FnOnce(&mut SceneHasher)) -> u64 {
+    let mut h = scene_hasher();
     hash_aabb(&mut h, aabb);
     fields(&mut h);
     h.finish()
@@ -84,7 +84,7 @@ impl FrameIndex {
         }
         self.global.clear();
 
-        let mut prefix = DefaultHasher::new();
+        let mut prefix = scene_hasher();
         prefix.write_u32(scene.root_alpha.to_bits());
         prefix.write_u8(scene.root_blend_mode as u8);
         self.prefix = prefix.finish();
@@ -138,20 +138,20 @@ impl FrameIndex {
                 }),
 
                 SceneOp::PushLayer(layer) => {
-                    let mut h = DefaultHasher::new();
+                    let mut h = scene_hasher();
                     hash_push_layer(&mut h, layer);
                     self.global.push((idx, h.finish()));
                     continue;
                 }
                 SceneOp::PopLayer => {
-                    let mut h = DefaultHasher::new();
+                    let mut h = scene_hasher();
                     h.write_u8(0xFF);
                     self.global.push((idx, h.finish()));
                     continue;
                 }
 
                 SceneOp::Fragment(f) => {
-                    let mut h = DefaultHasher::new();
+                    let mut h = scene_hasher();
                     h.write_u64(f.id);
                     h.write_u32(f.transform_id);
                     for v in scene.transforms[f.transform_id as usize].m {
@@ -225,7 +225,7 @@ impl FrameIndex {
     }
 
     pub(super) fn tile_hash(&self, col: i32, row: i32) -> u64 {
-        let mut h = DefaultHasher::new();
+        let mut h = scene_hasher();
         h.write_u64(self.prefix);
 
         for (_, digest) in self.merged_entries(col, row) {

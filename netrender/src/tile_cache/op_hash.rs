@@ -1,12 +1,12 @@
-use std::collections::hash_map::DefaultHasher;
 use std::hash::Hasher;
 
+use super::hash::SceneHasher;
 use crate::scene::SceneOp;
 
 use super::hash;
 
 #[cfg_attr(not(feature = "wgpu"), allow(dead_code))]
-pub(crate) fn hash_op_fields(h: &mut DefaultHasher, op: &SceneOp) {
+pub(crate) fn hash_op_fields(h: &mut SceneHasher, op: &SceneOp) {
     match op {
         SceneOp::Rect(r) => {
             h.write_u8(0);

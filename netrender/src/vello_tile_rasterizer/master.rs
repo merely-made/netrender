@@ -122,6 +122,22 @@ impl VelloTileRasterizer {
         let replaced_images = self.refresh_image_data(scene);
         refresh_span.stop_recording(timings);
 
+        let viewport = [scene.viewport_width, scene.viewport_height];
+        self.drew_whole = !self.dirty_overlay_enabled && self.motion.draws_whole(viewport);
+        if self.drew_whole {
+            let whole_span = Span::start("whole_scene");
+            let master = self.lower_whole(scene, glyph_scale);
+            whole_span.stop_recording(timings);
+            self.last_dirty_count = viewport
+                .map(|side| side.div_ceil(tile_cache.tile_size()) as usize)
+                .iter()
+                .product();
+            self.last_dirty_tiles.clear();
+            tile_cache.clear();
+            tile_scenes.clear();
+            return master;
+        }
+
         let invalidate_span = Span::start("tile_invalidate");
         let mut dirty = tile_cache.invalidate(scene);
         if !replaced_images.is_empty() {
@@ -134,6 +150,7 @@ impl VelloTileRasterizer {
         invalidate_span.stop_recording(timings);
         self.last_dirty_count = dirty.len();
         self.last_dirty_tiles = dirty.clone();
+        self.motion.record(dirty.len(), tile_cache.tile_count());
 
         let rebuild_span = Span::start("dirty_tile_rebuild");
         for &coord in &dirty {
@@ -158,6 +175,30 @@ impl VelloTileRasterizer {
         master
     }
 
+    fn lower_whole(&self, scene: &Scene, glyph_scale: Option<f32>) -> vello::Scene {
+        let mut ops = crate::tile_cache::ops_in_view(scene);
+        prune_empty_tile_layer_refs(&mut ops);
+        let bounds = [
+            0.0,
+            0.0,
+            scene.viewport_width as f32,
+            scene.viewport_height as f32,
+        ];
+        let drawn = crate::vello_rasterizer::scene_to_vello_with_tile(
+            &crate::vello_rasterizer::SceneView::from_scene(scene),
+            ops.iter().copied(),
+            self.image_data.entries(),
+            &self.image_overrides,
+            glyph_scale.map(|scale| (bounds, scale)),
+        );
+        let Some(mut master) = root_layer(scene) else {
+            return drawn;
+        };
+        master.append(&drawn, None);
+        master.pop_layer();
+        master
+    }
+
     pub(super) fn refresh_image_data(&mut self, scene: &Scene) -> Vec<crate::scene::ImageKey> {
         let replaced = self.image_data.refresh(scene);
         if !replaced.is_empty() {
@@ -176,26 +217,9 @@ impl VelloTileRasterizer {
         scene: &Scene,
         tile_scenes: &std::collections::HashMap<crate::tile_cache::TileCoord, vello::Scene>,
     ) -> vello::Scene {
-        let mut master = vello::Scene::new();
-
-        let scene_alpha = scene.root_alpha.clamp(0.0, 1.0);
-        let scene_blend = map_blend_mode(scene.root_blend_mode);
-        let needs_root_layer = scene_alpha < 1.0 || scene_blend.mix != Mix::Normal;
-        if needs_root_layer {
-            let viewport = Rect::new(
-                0.0,
-                0.0,
-                scene.viewport_width as f64,
-                scene.viewport_height as f64,
-            );
-            master.push_layer(
-                Fill::NonZero,
-                scene_blend,
-                scene_alpha,
-                Affine::IDENTITY,
-                &viewport,
-            );
-        }
+        let root = root_layer(scene);
+        let needs_root_layer = root.is_some();
+        let mut master = root.unwrap_or_default();
 
         let mut ordered_tiles: Vec<_> = tile_scenes.iter().collect();
         ordered_tiles.sort_unstable_by_key(|(coord, _)| (coord.1, coord.0));
@@ -261,6 +285,24 @@ impl VelloTileRasterizer {
     pub fn vello_renderer_mut(&mut self) -> &mut Renderer {
         &mut self.vello_renderer
     }
+}
+
+/// A scene with its whole-page fade or blend already open, when it has one.
+fn root_layer(scene: &Scene) -> Option<vello::Scene> {
+    let alpha = scene.root_alpha.clamp(0.0, 1.0);
+    let blend = map_blend_mode(scene.root_blend_mode);
+    if alpha >= 1.0 && blend.mix == Mix::Normal {
+        return None;
+    }
+    let viewport = Rect::new(
+        0.0,
+        0.0,
+        scene.viewport_width as f64,
+        scene.viewport_height as f64,
+    );
+    let mut master = vello::Scene::new();
+    master.push_layer(Fill::NonZero, blend, alpha, Affine::IDENTITY, &viewport);
+    Some(master)
 }
 
 fn filter_scene_to_tile_indices<'a>(

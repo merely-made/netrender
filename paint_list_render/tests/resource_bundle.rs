@@ -30,7 +30,7 @@ fn capture() -> PortablePaintCapture {
             layout_scale: 1.0,
             alpha: ResourceAlpha::Straight,
             encoding: ResourceEncoding::Srgb,
-            scene: Scene::new(2, 2),
+            scene: std::sync::Arc::new(Scene::new(2, 2)),
         }],
     }
 }
@@ -231,7 +231,7 @@ fn physical_extent_matches_production_f64_multiplication() {
     let mut c = capture();
     c.producers[0].logical_size = [0.1, 0.1];
     c.producers[0].layout_scale = 10.0;
-    c.producers[0].scene = Scene::new(1, 1);
+    c.producers[0].scene = std::sync::Arc::new(Scene::new(1, 1));
     assert_eq!((0.1f32 * 10.0).ceil() as u32, 1);
     assert_eq!((f64::from(0.1f32) * f64::from(10.0f32)).ceil() as u32, 2);
     c.producers[0].physical_size = [2, 2];

@@ -467,3 +467,59 @@ fn nested_scope_local_rebuild_matches_fresh_single_tile_pixels() {
         }
     }
 }
+
+#[test]
+fn a_moving_scene_drawn_whole_matches_its_tiles_and_a_still_one_returns_to_them() {
+    use netrender::scene::{SceneClip, SceneLayer};
+
+    let handles = boot().expect("wgpu boot");
+    let reader =
+        netrender_device::WgpuDevice::with_external(handles.clone()).expect("readback device");
+    let mut moving = VelloTileRasterizer::new(handles.clone()).expect("moving renderer");
+    let mut cache = TileCache::new(32);
+    let scene_at = |step: f32| {
+        let mut scene = Scene::new(VIEWPORT, VIEWPORT);
+        scene.root_alpha = 0.75;
+        scene.push_rect(0.0, 0.0, 128.0, 128.0, [step / 64.0, 1.0, 0.0, 1.0]);
+        scene.push_layer(SceneLayer::clip(SceneClip::Rect {
+            rect: [6.0, 6.0, 120.0, 120.0],
+            radii: [12.0; 4],
+        }));
+        scene.push_rect(step, 20.0, step + 70.0, 90.0, [0.0, 0.0, 1.0, 1.0]);
+        scene.pop_layer();
+        scene.push_rect(500.0, 0.0, 600.0, 50.0, [1.0, 0.0, 0.0, 1.0]);
+        scene
+    };
+    let mut drawn_whole = 0;
+    for frame in 0..12 {
+        let scene = scene_at(frame as f32);
+        let (target, view) = make_target(&handles.device);
+        moving
+            .render(&scene, &mut cache, &view, TRANSPARENT)
+            .expect("moving frame");
+        assert_eq!(moving.last_dirty_count(), 16, "frame {frame}");
+        drawn_whole += usize::from(moving.cached_tile_count() == 0);
+
+        let mut fresh = VelloTileRasterizer::new(handles.clone()).expect("fresh renderer");
+        let (control, control_view) = make_target(&handles.device);
+        fresh
+            .render(&scene, &mut TileCache::new(32), &control_view, TRANSPARENT)
+            .expect("tiled frame");
+        assert_eq!(
+            reader.read_rgba8_texture(&target, VIEWPORT, VIEWPORT),
+            reader.read_rgba8_texture(&control, VIEWPORT, VIEWPORT),
+            "frame {frame}"
+        );
+    }
+    assert_eq!(drawn_whole, 8);
+
+    let still = scene_at(12.0);
+    let (_target, view) = make_target(&handles.device);
+    let settled = (0..40).any(|_| {
+        moving
+            .render(&still, &mut cache, &view, TRANSPARENT)
+            .expect("still frame");
+        moving.last_dirty_count() == 0
+    });
+    assert!(settled, "a still scene reuses its tiles again");
+}

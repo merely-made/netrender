@@ -1,3 +1,5 @@
+use std::borrow::Borrow;
+
 use super::*;
 
 pub fn translate_paint_cmd_stream(
@@ -9,9 +11,9 @@ pub fn translate_paint_cmd_stream(
     translate_stream(viewport, commands, fonts, images, TranslationMode::Portable)
 }
 
-pub(super) fn translate_stream(
+pub(super) fn translate_stream<C: Borrow<PaintCmd>>(
     viewport: paint_list_api::DeviceIntSize,
-    commands: &[PaintCmd],
+    commands: &[C],
     fonts: &[FontResource],
     images: &[ImageResource],
     mode: TranslationMode,
@@ -32,10 +34,19 @@ pub(super) fn translate_stream(
         .collect();
     let mut transform_stack: Vec<u32> = Vec::new();
 
-    for cmd in commands {
+    let mut rest = commands;
+    while let Some((cmd, after)) = rest.split_first() {
+        rest = after;
         let tid = transform_stack.last().copied().unwrap_or(0);
-        match cmd {
-            PaintCmd::PushClip(spec) => emit_push_clip(&mut scene, spec, tid),
+        match cmd.borrow() {
+            PaintCmd::PushClip(spec) => {
+                if let Some(shape) = rounded_fill(spec, after, tid) {
+                    scene.push_shape(shape);
+                    rest = &after[2..];
+                } else {
+                    emit_push_clip(&mut scene, spec, tid);
+                }
+            }
             PaintCmd::PopClip => {
                 scene.pop_layer();
             }

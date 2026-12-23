@@ -1,5 +1,4 @@
-use std::collections::hash_map::DefaultHasher;
-use std::hash::Hasher;
+use std::hash::{BuildHasher as _, Hasher};
 
 use crate::scene::{
     PathOp, SceneGlyphRun, SceneGradient, SceneImage, ScenePattern, SceneRect, SceneShape,
@@ -14,9 +13,16 @@ use super::{
     world_aabb_rect, world_aabb_shape, world_aabb_stroke,
 };
 
+/// Compares one frame's drawing with the last one's. It never leaves this process.
+pub(crate) type SceneHasher = foldhash::quality::FoldHasher<'static>;
+
+pub(crate) fn scene_hasher() -> SceneHasher {
+    foldhash::quality::FixedState::default().build_hasher()
+}
+
 #[cfg(test)]
 pub(super) fn hash_tile_deps_reference(scene: &Scene, tile_rect: [f32; 4]) -> u64 {
-    let mut hasher = DefaultHasher::new();
+    let mut hasher = scene_hasher();
 
     hasher.write_u32(scene.root_alpha.to_bits());
     hasher.write_u8(scene.root_blend_mode as u8);
@@ -101,13 +107,13 @@ pub(super) fn hash_tile_deps_reference(scene: &Scene, tile_rect: [f32; 4]) -> u6
     hasher.finish()
 }
 
-pub(super) fn hash_aabb(h: &mut DefaultHasher, aabb: [f32; 4]) {
+pub(super) fn hash_aabb(h: &mut SceneHasher, aabb: [f32; 4]) {
     for v in aabb {
         h.write_u32(v.to_bits());
     }
 }
 
-pub(super) fn hash_rect(h: &mut DefaultHasher, r: &SceneRect) {
+pub(super) fn hash_rect(h: &mut SceneHasher, r: &SceneRect) {
     h.write_u32(r.x0.to_bits());
     h.write_u32(r.y0.to_bits());
     h.write_u32(r.x1.to_bits());
@@ -124,7 +130,7 @@ pub(super) fn hash_rect(h: &mut DefaultHasher, r: &SceneRect) {
     }
 }
 
-pub(super) fn hash_image(h: &mut DefaultHasher, i: &SceneImage) {
+pub(super) fn hash_image(h: &mut SceneHasher, i: &SceneImage) {
     h.write_u32(i.x0.to_bits());
     h.write_u32(i.y0.to_bits());
     h.write_u32(i.x1.to_bits());
@@ -147,7 +153,7 @@ pub(super) fn hash_image(h: &mut DefaultHasher, i: &SceneImage) {
     h.write_u8(i.nearest as u8);
 }
 
-pub(super) fn hash_glyph_run(h: &mut DefaultHasher, r: &SceneGlyphRun) {
+pub(super) fn hash_glyph_run(h: &mut SceneHasher, r: &SceneGlyphRun) {
     h.write_u32(r.font_id);
     h.write_u32(r.font_size.to_bits());
     h.write_usize(r.glyphs.len());
@@ -174,7 +180,7 @@ pub(super) fn hash_glyph_run(h: &mut DefaultHasher, r: &SceneGlyphRun) {
     }
 }
 
-pub(super) fn hash_pattern(h: &mut DefaultHasher, p: &ScenePattern) {
+pub(super) fn hash_pattern(h: &mut SceneHasher, p: &ScenePattern) {
     h.write_u64(p.tile);
     for c in p.extent {
         h.write_u32(c.to_bits());
@@ -192,7 +198,7 @@ pub(super) fn hash_pattern(h: &mut DefaultHasher, p: &ScenePattern) {
     h.write_u8(p.nearest as u8);
 }
 
-pub(super) fn hash_box_shadow(h: &mut DefaultHasher, shadow: &crate::scene::SceneBoxShadow) {
+pub(super) fn hash_box_shadow(h: &mut SceneHasher, shadow: &crate::scene::SceneBoxShadow) {
     hash_path(h, &shadow.clip);
     hash_aabb(h, shadow.blur_rect);
     for value in shadow.color {
@@ -204,7 +210,7 @@ pub(super) fn hash_box_shadow(h: &mut DefaultHasher, shadow: &crate::scene::Scen
     h.write_u32(shadow.transform_id);
 }
 
-fn hash_path(h: &mut DefaultHasher, path: &crate::scene::ScenePath) {
+fn hash_path(h: &mut SceneHasher, path: &crate::scene::ScenePath) {
     h.write_usize(path.ops.len());
     for op in &path.ops {
         match *op {
@@ -239,7 +245,7 @@ fn hash_path(h: &mut DefaultHasher, path: &crate::scene::ScenePath) {
     }
 }
 
-pub(super) fn hash_shape(h: &mut DefaultHasher, s: &SceneShape) {
+pub(super) fn hash_shape(h: &mut SceneHasher, s: &SceneShape) {
     hash_path(h, &s.path);
     if let Some(c) = s.fill_color {
         h.write_u8(1);
@@ -274,7 +280,7 @@ pub(super) fn hash_shape(h: &mut DefaultHasher, s: &SceneShape) {
     }
 }
 
-pub(super) fn hash_stroke(h: &mut DefaultHasher, s: &SceneStroke) {
+pub(super) fn hash_stroke(h: &mut SceneHasher, s: &SceneStroke) {
     h.write_u32(s.x0.to_bits());
     h.write_u32(s.y0.to_bits());
     h.write_u32(s.x1.to_bits());
@@ -302,7 +308,7 @@ pub(super) fn hash_stroke(h: &mut DefaultHasher, s: &SceneStroke) {
     h.write_u32(s.dash_offset.to_bits());
 }
 
-pub(super) fn hash_gradient(h: &mut DefaultHasher, g: &SceneGradient) {
+pub(super) fn hash_gradient(h: &mut SceneHasher, g: &SceneGradient) {
     h.write_u32(g.x0.to_bits());
     h.write_u32(g.y0.to_bits());
     h.write_u32(g.x1.to_bits());
@@ -327,7 +333,7 @@ pub(super) fn hash_gradient(h: &mut DefaultHasher, g: &SceneGradient) {
     }
 }
 
-fn hash_scene_filter(h: &mut DefaultHasher, f: crate::scene::SceneFilter) {
+fn hash_scene_filter(h: &mut SceneHasher, f: crate::scene::SceneFilter) {
     use crate::scene::SceneFilter as F;
     let (tag, v) = match f {
         F::Blur(v) => (0u8, v),
@@ -344,7 +350,7 @@ fn hash_scene_filter(h: &mut DefaultHasher, f: crate::scene::SceneFilter) {
     h.write_u32(v.to_bits());
 }
 
-pub(super) fn hash_push_layer(h: &mut DefaultHasher, layer: &crate::scene::SceneLayer) {
+pub(super) fn hash_push_layer(h: &mut SceneHasher, layer: &crate::scene::SceneLayer) {
     use crate::scene::SceneClip;
     h.write_u32(layer.alpha.to_bits());
     h.write_u8(layer.blend_mode as u8);
