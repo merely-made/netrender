@@ -76,6 +76,48 @@ fn explicit_generation_and_zero_revision_survive_translation() {
         [128, 64, 0, 128].repeat(4)
     );
 }
+
+#[test]
+fn scenes_are_the_same_exactly_when_their_digests_are() {
+    let blob = |bytes: &[u8]| netrender::peniko::Blob::new(std::sync::Arc::new(bytes.to_vec()));
+    let scene = || {
+        let mut scene = Scene::new(4, 4);
+        scene.push_rect(0.0, 0.0, 2.0, 2.0, [1.0, 0.0, 0.0, 1.0]);
+        scene.fonts.push(netrender::FontBlob {
+            data: blob(b"font"),
+            index: 0,
+        });
+        scene
+            .image_sources
+            .insert(9, netrender::ImageData::from_bytes(1, 1, vec![1, 2, 3, 4]));
+        scene
+    };
+    let changes: [(&str, fn(&mut Scene)); 7] = [
+        ("nothing", |_| {}),
+        ("size", |scene| scene.viewport_width = 5),
+        ("drawing", |scene| {
+            scene.push_rect(0.0, 0.0, 1.0, 1.0, [1.0; 4])
+        }),
+        ("alpha", |scene| scene.root_alpha = 0.5),
+        ("font index", |scene| scene.fonts[0].index = 1),
+        ("font removed", |scene| scene.fonts.clear()),
+        ("image", |scene| {
+            scene
+                .image_sources
+                .insert(9, netrender::ImageData::from_bytes(1, 1, vec![4, 3, 2, 1]));
+        }),
+    ];
+    let kept = scene();
+    assert!(same_scene(&kept, &kept.clone()).unwrap());
+    for (label, change) in changes {
+        let mut changed = scene();
+        change(&mut changed);
+        let digests = scene_digest(&kept).unwrap() == scene_digest(&changed).unwrap();
+        assert_eq!(same_scene(&kept, &changed).unwrap(), digests, "{label}");
+        assert_eq!(digests, label == "nothing", "{label}");
+    }
+}
+
 #[test]
 fn a_checked_capture_translates_like_a_fresh_one_and_refuses_the_same() {
     let checked = CheckedCapture::new(capture()).unwrap();

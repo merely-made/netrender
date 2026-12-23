@@ -210,6 +210,48 @@ fn extent(width: u32, height: u32, limits: BundleLimits) -> Result<usize, Bundle
     })
 }
 
+/// Whether two scenes would have the same [`scene_digest`]. Shared font and
+/// image bytes are recognised by address, so nothing large is copied or hashed.
+pub fn same_scene(left: &Scene, right: &Scene) -> Result<bool, BundleError> {
+    fn same_bytes(left: &[u8], right: &[u8]) -> bool {
+        std::ptr::eq(left, right) || left == right
+    }
+    fn drawing(scene: &Scene) -> Result<Vec<u8>, BundleError> {
+        let Scene {
+            viewport_width,
+            viewport_height,
+            ops,
+            fonts: _,
+            root_alpha,
+            root_blend_mode,
+            transforms,
+            image_sources: _,
+            compositor_surfaces,
+        } = scene;
+        serialized(&(
+            viewport_width,
+            viewport_height,
+            ops,
+            root_alpha,
+            root_blend_mode,
+            transforms,
+            compositor_surfaces,
+        ))
+    }
+    let fonts = left.fonts.len() == right.fonts.len()
+        && left.fonts.iter().zip(&right.fonts).all(|(left, right)| {
+            left.index == right.index && same_bytes(left.data.as_ref(), right.data.as_ref())
+        });
+    let images = left.image_sources.len() == right.image_sources.len()
+        && left.image_sources.iter().all(|(key, left)| {
+            right.image_sources.get(key).is_some_and(|right| {
+                (left.width, left.height) == (right.width, right.height)
+                    && same_bytes(left.data.as_ref(), right.data.as_ref())
+            })
+        });
+    Ok(fonts && images && drawing(left)? == drawing(right)?)
+}
+
 pub fn scene_digest(scene: &Scene) -> Result<[u8; 32], BundleError> {
     let mut canonical = scene.clone();
     for (i, font) in canonical.fonts.iter_mut().enumerate() {
