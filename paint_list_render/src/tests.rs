@@ -96,6 +96,53 @@ fn unsupported_border_refuses_entire_stream_with_command_index() {
 }
 
 #[test]
+fn only_borders_that_would_be_refused_are_made_solid() {
+    use BorderStyle::{Dashed, Dotted, Double, Groove, Hidden, Inset, None, Outset, Ridge, Solid};
+    let border = |styles: [BorderStyle; 4]| {
+        let mut border = test_border(Solid);
+        let BorderDetails::Normal(sides) = &mut border.details else {
+            unreachable!();
+        };
+        [sides.top.style, sides.right.style, sides.bottom.style, sides.left.style] = styles;
+        border
+    };
+    let made_solid = |border: BorderItem| {
+        let mut list = list_with(DeviceIntSize::new(32, 24), vec![PaintCmd::DrawBorder(border)]);
+        let refused = translate_paint_list(&list).is_err();
+        let changed = draw_unsupported_borders_solid(&mut list.commands);
+        assert_eq!(changed, usize::from(refused));
+        assert!(translate_paint_list(&list).is_ok());
+        let [PaintCmd::DrawBorder(border)] = list.commands.as_slice() else {
+            unreachable!();
+        };
+        let BorderDetails::Normal(sides) = &border.details else {
+            unreachable!();
+        };
+        [sides.top, sides.right, sides.bottom, sides.left].map(|side| side.style)
+    };
+
+    for style in [Double, Ridge, Inset, Outset] {
+        assert_eq!(made_solid(border([style; 4])), [Solid; 4], "{style:?}");
+    }
+    assert_eq!(
+        made_solid(border([Dashed, None, Hidden, Groove])),
+        [Solid, None, Hidden, Groove]
+    );
+    for style in [Solid, Groove, Dotted, Dashed, None, Hidden] {
+        assert_eq!(made_solid(border([style; 4])), [style; 4], "{style:?}");
+    }
+
+    let mut broken = border([Double; 4]);
+    broken.widths.top = f32::NAN;
+    let mut list = list_with(DeviceIntSize::new(32, 24), vec![PaintCmd::DrawBorder(broken)]);
+    assert_eq!(draw_unsupported_borders_solid(&mut list.commands), 0);
+    assert_eq!(
+        translate_paint_list(&list).unwrap_err().reason,
+        "non-finite border width"
+    );
+}
+
+#[test]
 fn mixed_patterned_border_refuses_instead_of_painting_solid_rects() {
     let mut border = test_border(BorderStyle::Dashed);
     let BorderDetails::Normal(sides) = &mut border.details else {

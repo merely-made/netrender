@@ -588,3 +588,7 @@ Classic shared/per-surface checked entry points now propagate original provider 
 ## Source splits, 2026-11-03
 
 The [H5 source-splits plan](2026-11-03_source_splits_plan.md) records twelve landed source/fixture splits and retired exceptions. Selected CPU/offscreen GPU tests, feature/docs checks and the local gate pass. The prior full-suite compose pixel mismatch remains open.
+
+## Unsupported borders drawn solid on request, 2026-12-24
+
+`paint_list_render::draw_unsupported_borders_solid` turns the borders that the translators refuse into solid ones, in the list and by the same rule. The translators still refuse them. Cambium calls it for app windows (`cambium/design_docs/cambium_docs/implementation_strategy/2026-10-28_cambium_presentation_plan.md`, D5).

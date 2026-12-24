@@ -741,6 +741,17 @@ pub(crate) fn normal_border_mode(
     }
 }
 
+pub(crate) fn solid_sides(sides: &ple::NormalBorder) -> ple::NormalBorder {
+    use ple::BorderStyle::{Groove, Hidden, None, Solid};
+    let mut sides = *sides;
+    for side in [&mut sides.top, &mut sides.right, &mut sides.bottom, &mut sides.left] {
+        if !matches!(side.style, None | Hidden | Groove) {
+            side.style = Solid;
+        }
+    }
+    sides
+}
+
 pub(crate) fn emit_border_first_cut(
     scene: &mut Scene,
     border: &ple::BorderItem,
@@ -754,15 +765,8 @@ pub(crate) fn emit_border_first_cut(
             return;
         }
         NormalBorderMode::SolidFallback => {
-            use ple::BorderStyle::{Groove, Hidden, None, Solid};
             log::debug!("using a solid fallback for unsupported normal border geometry");
-            let mut sides = *sides;
-            for side in [&mut sides.top, &mut sides.right, &mut sides.bottom, &mut sides.left] {
-                if !matches!(side.style, None | Hidden | Groove) {
-                    side.style = Solid;
-                }
-            }
-            emit_joined_border(scene, border, &sides, tid);
+            emit_joined_border(scene, border, &solid_sides(sides), tid);
             return;
         }
         NormalBorderMode::UniformPattern => {}

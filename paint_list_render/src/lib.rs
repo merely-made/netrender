@@ -259,6 +259,23 @@ pub fn translate_envelope_with_external_textures(
     )
 }
 
+pub fn draw_unsupported_borders_solid(commands: &mut [PaintCmd]) -> usize {
+    let mut changed = 0;
+    for command in commands {
+        let PaintCmd::DrawBorder(border) = command else {
+            continue;
+        };
+        let ple::BorderDetails::Normal(sides) = &border.details else {
+            continue;
+        };
+        if normal_border_mode(border, sides, true) == Ok(NormalBorderMode::SolidFallback) {
+            border.details = ple::BorderDetails::Normal(solid_sides(sides));
+            changed += 1;
+        }
+    }
+    changed
+}
+
 mod stream;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
