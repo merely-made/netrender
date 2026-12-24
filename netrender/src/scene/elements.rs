@@ -95,46 +95,50 @@ impl ScenePath {
     }
 
     pub fn local_aabb(&self) -> Option<[f32; 4]> {
-        let mut min_x = f32::INFINITY;
-        let mut min_y = f32::INFINITY;
-        let mut max_x = f32::NEG_INFINITY;
-        let mut max_y = f32::NEG_INFINITY;
-        let mut got_any = false;
-        for op in &self.ops {
-            let mut update = |x: f32, y: f32| {
-                got_any = true;
-                if x < min_x {
-                    min_x = x;
-                }
-                if y < min_y {
-                    min_y = y;
-                }
-                if x > max_x {
-                    max_x = x;
-                }
-                if y > max_y {
-                    max_y = y;
-                }
-            };
-            match *op {
-                PathOp::MoveTo(x, y) | PathOp::LineTo(x, y) => update(x, y),
-                PathOp::QuadTo(cx, cy, x, y) => {
-                    update(cx, cy);
-                    update(x, y);
-                }
-                PathOp::CubicTo(c1x, c1y, c2x, c2y, x, y) => {
-                    update(c1x, c1y);
-                    update(c2x, c2y);
-                    update(x, y);
-                }
-                PathOp::Close => {}
+        points_aabb(&self.ops)
+    }
+}
+
+pub(crate) fn points_aabb(ops: &[PathOp]) -> Option<[f32; 4]> {
+    let mut min_x = f32::INFINITY;
+    let mut min_y = f32::INFINITY;
+    let mut max_x = f32::NEG_INFINITY;
+    let mut max_y = f32::NEG_INFINITY;
+    let mut got_any = false;
+    for op in ops {
+        let mut update = |x: f32, y: f32| {
+            got_any = true;
+            if x < min_x {
+                min_x = x;
             }
+            if y < min_y {
+                min_y = y;
+            }
+            if x > max_x {
+                max_x = x;
+            }
+            if y > max_y {
+                max_y = y;
+            }
+        };
+        match *op {
+            PathOp::MoveTo(x, y) | PathOp::LineTo(x, y) => update(x, y),
+            PathOp::QuadTo(cx, cy, x, y) => {
+                update(cx, cy);
+                update(x, y);
+            }
+            PathOp::CubicTo(c1x, c1y, c2x, c2y, x, y) => {
+                update(c1x, c1y);
+                update(c2x, c2y);
+                update(x, y);
+            }
+            PathOp::Close => {}
         }
-        if got_any {
-            Some([min_x, min_y, max_x, max_y])
-        } else {
-            None
-        }
+    }
+    if got_any {
+        Some([min_x, min_y, max_x, max_y])
+    } else {
+        None
     }
 }
 

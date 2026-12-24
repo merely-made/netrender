@@ -153,9 +153,9 @@ impl VelloTileRasterizer {
         self.motion.record(dirty.len(), tile_cache.tile_count());
 
         let rebuild_span = Span::start("dirty_tile_rebuild");
+        let view = crate::vello_rasterizer::SceneView::from_scene(scene);
         for &coord in &dirty {
             let ops = filter_scene_to_tile_indices(scene, tile_cache.op_indices(coord));
-            let view = crate::vello_rasterizer::SceneView::from_scene(scene);
             let tile_scene = crate::vello_rasterizer::scene_to_vello_with_tile(
                 &view,
                 ops.iter().copied(),
@@ -479,3 +479,11 @@ mod empty_tile_layers_tests {
 #[cfg(test)]
 #[path = "glyph_tests.rs"]
 mod glyph_tests;
+
+#[cfg(test)]
+#[path = "path_tests.rs"]
+mod path_tests;
+
+#[cfg(test)]
+#[path = "tile_test_support.rs"]
+mod tile_test_support;

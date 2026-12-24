@@ -1,5 +1,42 @@
 # netrender notes index
 
+## Classic path tiling, 2026-12-23
+
+Tile lowering now encodes only the contours of a path that can paint in the
+tile, as it already did for glyphs. Before, every tile encoded the whole path,
+so the cost of one path was its size times the number of tiles it touched.
+
+A contour is kept when the box of its control points meets the tile. The tile
+is mapped back into the path's own space and widened by two device pixels, a
+1e-6 relative allowance and the reach of the stroke (half its width, times the
+miter limit for miter joins and the square root of two otherwise). A single
+straight line is also tested against its own direction, so a long slanted line
+goes only to the tiles near it. A contour around a tile has a box that meets
+the tile, so fills with holes keep both outlines. Scenes with filters, and
+transforms without an inverse, keep whole paths. A frame finds the contours of
+a path once and shares them between its tiles.
+
+The case that showed the problem is a graph drawn as one stroked path of links
+and a few filled paths of dots, on a 2360x1400 target with 128 pixel tiles:
+
+| Dots and links | Lines estimated before | After | First frame after |
+|---|---|---|---|
+| 1,000 | 18.9 million, refused | 0.24 million | 4 ms |
+| 10,000 | not measured | 2.3 million | 22 ms |
+
+Vello refuses a frame above 16.8 million lines (`CurveEstimateLimit`). The
+times are from a Radeon Vega on Linux (RADV), release build, with links up to
+60 pixels long in each direction. With links across the whole picture, 10,000
+of each are estimated at 6 million lines, and the first frame takes about 100 ms
+because Vello's buffers grow; later ones take about 30 ms.
+
+Tests check that a tile encodes few contours, that a slanted line reaches only
+the tiles it crosses, that a tile inside a ring keeps both outlines, and that
+pixels are the same with and without the cut, on opaque and transparent
+backgrounds at three scales, for rings, dots, wide strokes with each kind of
+cap and join, dashes and a rotation. They pass on RADV and Metal. The pixel
+test fails when the reach of the stroke is left out.
+
 ## Projected element planes, 2026-12-13
 
 The [perspective plan](2026-12-13_perspective_plan.md) connects Genet's

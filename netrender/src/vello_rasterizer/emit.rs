@@ -6,7 +6,8 @@ use crate::scene::{
     SceneShape, SceneStroke, SceneStrokeCap, SceneStrokeJoin, Transform,
 };
 
-use super::{build_bez_path, push_clip_layer, transform_to_affine, unpremultiply_color};
+use super::near_tile::path_near_tile;
+use super::{SceneView, build_bez_path, push_clip_layer, transform_to_affine, unpremultiply_color};
 fn map_stroke_cap(c: SceneStrokeCap) -> Cap {
     match c {
         SceneStrokeCap::Butt => Cap::Butt,
@@ -259,12 +260,40 @@ pub(super) fn emit_box_shadow(
     );
 }
 
-pub(super) fn emit_shape(vscene: &mut vello::Scene, shape: &SceneShape, transforms: &[Transform]) {
+pub(super) fn emit_shape(
+    vscene: &mut vello::Scene,
+    shape: &SceneShape,
+    view: &SceneView<'_>,
+    tile: Option<([f32; 4], f32)>,
+) {
     if shape.fill_color.is_none() && shape.stroke.is_none() {
         return;
     }
-    let bp = build_bez_path(&shape.path);
-    let affine = transform_to_affine(&transforms[shape.transform_id as usize]);
+    let affine = transform_to_affine(&view.transforms[shape.transform_id as usize]);
+    let stroke = shape.stroke.as_ref().map(|stroke| {
+        let style = Stroke::new(stroke.width as f64)
+            .with_caps(map_stroke_cap(stroke.cap))
+            .with_join(map_stroke_join(stroke.join));
+        let style = if stroke.dash_pattern.is_empty() {
+            style
+        } else {
+            style.with_dashes(
+                stroke.dash_offset as f64,
+                stroke.dash_pattern.iter().map(|&v| v as f64),
+            )
+        };
+        (style, unpremultiply_color(stroke.color))
+    });
+    let bp = path_near_tile(
+        &shape.path,
+        &view.contours,
+        stroke.as_ref().map(|(style, _)| style),
+        affine,
+        tile,
+    );
+    if bp.elements().is_empty() {
+        return;
+    }
 
     let needs_clip = shape.clip_rect != NO_CLIP;
     if needs_clip {
@@ -275,18 +304,8 @@ pub(super) fn emit_shape(vscene: &mut vello::Scene, shape: &SceneShape, transfor
         let fill = unpremultiply_color(color);
         vscene.fill(Fill::NonZero, affine, fill, None, &bp);
     }
-    if let Some(stroke) = &shape.stroke {
-        let mut style = Stroke::new(stroke.width as f64)
-            .with_caps(map_stroke_cap(stroke.cap))
-            .with_join(map_stroke_join(stroke.join));
-        if !stroke.dash_pattern.is_empty() {
-            style = style.with_dashes(
-                stroke.dash_offset as f64,
-                stroke.dash_pattern.iter().map(|&v| v as f64),
-            );
-        }
-        let color = unpremultiply_color(stroke.color);
-        vscene.stroke(&style, affine, color, None, &bp);
+    if let Some((style, color)) = &stroke {
+        vscene.stroke(style, affine, *color, None, &bp);
     }
 
     if needs_clip {

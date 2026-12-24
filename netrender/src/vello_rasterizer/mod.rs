@@ -7,6 +7,7 @@ use crate::scene::{ImageKey, Scene, SceneOp, Transform};
 
 mod emit;
 mod emit_paint;
+mod near_tile;
 pub(crate) use emit::emit_push_layer;
 pub(crate) use crate::scene::path_geometry::{build_bez_path, transform_to_affine};
 use emit::{emit_box_shadow, emit_glyph_run, emit_rect, emit_shape, emit_stroke};
@@ -49,6 +50,7 @@ pub(crate) struct SceneView<'a> {
     pub(crate) transforms: Cow<'a, [Transform]>,
     pub(crate) fonts: Cow<'a, [crate::scene::FontBlob]>,
     pub(crate) image_sources: &'a HashMap<ImageKey, crate::scene::ImageData>,
+    contours: near_tile::Contours,
 }
 
 impl<'a> SceneView<'a> {
@@ -59,6 +61,7 @@ impl<'a> SceneView<'a> {
             transforms: Cow::Borrowed(&scene.transforms),
             fonts: Cow::Borrowed(&scene.fonts),
             image_sources: &scene.image_sources,
+            contours: Default::default(),
         }
     }
 
@@ -94,6 +97,7 @@ impl<'a> SceneView<'a> {
             transforms,
             fonts,
             image_sources: &fragment.image_sources,
+            contours: Default::default(),
         }
     }
 }
@@ -151,7 +155,7 @@ fn scene_to_vello_with_inputs<'a>(
                 }
             }
             SceneOp::BoxShadow(shadow) => emit_box_shadow(&mut vscene, shadow, &view.transforms),
-            SceneOp::Shape(shape) => emit_shape(&mut vscene, shape, view.transforms.as_ref()),
+            SceneOp::Shape(shape) => emit_shape(&mut vscene, shape, view, tile),
             SceneOp::GlyphRun(run) => emit_glyph_run(
                 &mut vscene,
                 run,

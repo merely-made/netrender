@@ -3,8 +3,12 @@ use peniko::kurbo::{Affine, BezPath, Point};
 use super::{PathOp, Transform};
 
 pub(crate) fn build_bez_path(path: &crate::scene::ScenePath) -> BezPath {
+    bez_path_of(&path.ops)
+}
+
+pub(crate) fn bez_path_of<'a>(ops: impl IntoIterator<Item = &'a PathOp>) -> BezPath {
     let mut bp = BezPath::new();
-    for op in &path.ops {
+    for op in ops {
         match *op {
             PathOp::MoveTo(x, y) => bp.move_to(Point::new(x as f64, y as f64)),
             PathOp::LineTo(x, y) => bp.line_to(Point::new(x as f64, y as f64)),
