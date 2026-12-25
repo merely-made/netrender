@@ -230,7 +230,7 @@ fn alpha_conversion_preserves_transparency_without_matting() {
     assert_eq!(payload_to_straight(&p).unwrap(), [200, 50, 7, 0]);
 }
 #[test]
-fn finite_budget_and_missing_shadow_are_refusals() {
+fn a_budget_that_runs_out_and_a_scale_that_is_no_number_are_refusals() {
     let b = bundle();
     let mut limits = BundleLimits::default();
     limits.max_bytes = 15;
@@ -244,6 +244,10 @@ fn finite_budget_and_missing_shadow_are_refusals() {
         validate_capture(&c),
         Err(BundleError::InvalidProducer { .. })
     ));
+}
+
+#[test]
+fn a_blurred_shadow_needs_no_resource() {
     let mut c = capture();
     let bounds = LayoutRect::new(LayoutPoint::new(0.0, 0.0), LayoutPoint::new(2.0, 2.0));
     c.envelope.commands.push(PaintCmd::DrawShadow(ShadowItem {
@@ -257,15 +261,13 @@ fn finite_budget_and_missing_shadow_are_refusals() {
         clip_mode: BoxShadowClipMode::Outset,
     }));
     let translated = translate_capture(&c).unwrap();
-    assert!(!translated.box_shadow_masks.is_empty());
+    assert!(translated.box_shadow_masks.is_empty());
     let mut b = bundle();
     b.capture_digest = capture_digest(&c).unwrap();
     b.capture = c;
     b.translated = translated;
-    assert!(matches!(
-        admit(&b),
-        Err(BundleError::MissingResource(ResourceRef::ShadowMask(_)))
-    ));
+    let scene = admit(&b).unwrap();
+    assert!(matches!(scene.ops.last(), Some(netrender::SceneOp::BoxShadow(_))));
 }
 
 #[test]

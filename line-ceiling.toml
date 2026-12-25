@@ -18,4 +18,4 @@ reason = "Portable, complete producer resources. Existing source-size debt; a re
 
 [[exception]]
 path = "paint_list_render/src/emit.rs"
-reason = "Per-command emitters: clips, layers, nine-patch borders, and gradients, plus the box-shadow key base and transform/matrix helpers. Existing source-size debt; a responsibility split must preserve NormalBorderMode and existing module visibility."
+reason = "Per-command emitters: clips, layers, nine-patch borders, and gradients, plus transform/matrix helpers. Existing source-size debt; a responsibility split must preserve NormalBorderMode and existing module visibility."

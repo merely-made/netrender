@@ -24,8 +24,6 @@ pub(super) fn translate_stream<C: Borrow<PaintCmd>>(
     let viewport_h = viewport.height.max(0) as u32;
     let mut scene = Scene::new(viewport_w, viewport_h);
     let mut external_textures = Vec::new();
-    let mut box_shadow_masks: Vec<BoxShadowMaskRequest> = Vec::new();
-    let mask_dim = viewport_w.max(viewport_h).max(1);
     let font_map = register_fonts(&mut scene, fonts);
     let image_map = register_images(&mut scene, images);
     let image_dims: HashMap<ImageKey, (u32, u32)> = images
@@ -254,129 +252,7 @@ pub(super) fn translate_stream<C: Borrow<PaintCmd>>(
                     nearest: false,
                 }));
             }
-            PaintCmd::DrawShadow(s) => {
-                if s.blur_radius > 0.0 && mode != TranslationMode::Portable {
-                    emit_analytic_shadow(&mut scene, s, tid);
-                    continue;
-                }
-                if matches!(s.clip_mode, ple::BoxShadowClipMode::Inset) {
-                    let b = &s.box_bounds;
-                    let (bx0, by0, bx1, by1) = (b.min.x, b.min.y, b.max.x, b.max.y);
-                    let hx0 = bx0 + s.offset.x + s.spread_radius;
-                    let hy0 = by0 + s.offset.y + s.spread_radius;
-                    let hx1 = bx1 + s.offset.x - s.spread_radius;
-                    let hy1 = by1 + s.offset.y - s.spread_radius;
-                    if s.blur_radius <= 0.0 {
-                        let col = color_to_array(&s.color);
-                        let hcx0 = hx0.max(bx0);
-                        let hcy0 = hy0.max(by0);
-                        let hcx1 = hx1.min(bx1);
-                        let hcy1 = hy1.min(by1);
-                        let mut strip = |x0: f32, y0: f32, x1: f32, y1: f32| {
-                            if x1 > x0 && y1 > y0 {
-                                scene.push_rect_transformed(x0, y0, x1, y1, col, tid);
-                            }
-                        };
-                        if hcx1 <= hcx0 || hcy1 <= hcy0 {
-                            strip(bx0, by0, bx1, by1);
-                        } else {
-                            strip(bx0, by0, bx1, hcy0);
-                            strip(bx0, hcy1, bx1, by1);
-                            strip(bx0, hcy0, hcx0, hcy1);
-                            strip(hcx1, hcy0, bx1, hcy1);
-                        }
-                    } else {
-                        let m = transform_at(&scene, tid).m;
-                        let (bax0, bay0) = apply_transform_2d(&m, bx0, by0);
-                        let (bax1, bay1) = apply_transform_2d(&m, bx1, by1);
-                        let (box_x0, box_x1) = (bax0.min(bax1), bax0.max(bax1));
-                        let (box_y0, box_y1) = (bay0.min(bay1), bay0.max(bay1));
-                        let (hax0, hay0) = apply_transform_2d(&m, hx0, hy0);
-                        let (hax1, hay1) = apply_transform_2d(&m, hx1, hy1);
-                        let (hole_x0, hole_x1) = (hax0.min(hax1), hax0.max(hax1));
-                        let (hole_y0, hole_y1) = (hay0.min(hay1), hay0.max(hay1));
-
-                        let key = BOX_SHADOW_MASK_KEY_BASE + box_shadow_masks.len() as u64;
-                        box_shadow_masks.push(BoxShadowMaskRequest {
-                            key,
-                            dim: mask_dim,
-                            bounds: [hole_x0, hole_y0, hole_x1, hole_y1],
-                            corner_radius: 0.0,
-                            blur_radius_px: s.blur_radius,
-                            invert: true,
-                        });
-
-                        let dim_f = mask_dim as f32;
-                        scene.push_image_full(
-                            box_x0,
-                            box_y0,
-                            box_x1,
-                            box_y1,
-                            [
-                                box_x0 / dim_f,
-                                box_y0 / dim_f,
-                                box_x1 / dim_f,
-                                box_y1 / dim_f,
-                            ],
-                            color_to_array(&s.color),
-                            key,
-                            0,
-                            [box_x0, box_y0, box_x1, box_y1],
-                        );
-                    }
-                } else {
-                    let b = &s.box_bounds;
-                    let lx0 = b.min.x + s.offset.x - s.spread_radius;
-                    let ly0 = b.min.y + s.offset.y - s.spread_radius;
-                    let lx1 = b.max.x + s.offset.x + s.spread_radius;
-                    let ly1 = b.max.y + s.offset.y + s.spread_radius;
-
-                    if s.blur_radius <= 0.0 {
-                        scene.push_rect_transformed(
-                            lx0,
-                            ly0,
-                            lx1,
-                            ly1,
-                            color_to_array(&s.color),
-                            tid,
-                        );
-                    } else {
-                        let m = transform_at(&scene, tid).m;
-                        let (ax0, ay0) = apply_transform_2d(&m, lx0, ly0);
-                        let (ax1, ay1) = apply_transform_2d(&m, lx1, ly1);
-                        let (sx0, sx1) = (ax0.min(ax1), ax0.max(ax1));
-                        let (sy0, sy1) = (ay0.min(ay1), ay0.max(ay1));
-
-                        let key = BOX_SHADOW_MASK_KEY_BASE + box_shadow_masks.len() as u64;
-                        box_shadow_masks.push(BoxShadowMaskRequest {
-                            key,
-                            dim: mask_dim,
-                            bounds: [sx0, sy0, sx1, sy1],
-                            corner_radius: 0.0,
-                            blur_radius_px: s.blur_radius,
-                            invert: false,
-                        });
-
-                        let margin = s.blur_radius;
-                        let tx0 = sx0 - margin;
-                        let ty0 = sy0 - margin;
-                        let tx1 = sx1 + margin;
-                        let ty1 = sy1 + margin;
-                        let dim_f = mask_dim as f32;
-                        scene.push_image_full(
-                            tx0,
-                            ty0,
-                            tx1,
-                            ty1,
-                            [tx0 / dim_f, ty0 / dim_f, tx1 / dim_f, ty1 / dim_f],
-                            color_to_array(&s.color),
-                            key,
-                            0,
-                            NO_CLIP,
-                        );
-                    }
-                }
-            }
+            PaintCmd::DrawShadow(s) => emit_shadow(&mut scene, s, tid),
             PaintCmd::PushShadow(_) | PaintCmd::PopAllShadows => {
             }
             PaintCmd::HitTest(_) => {
@@ -406,6 +282,6 @@ pub(super) fn translate_stream<C: Borrow<PaintCmd>>(
     Ok(TranslatedDisplayList {
         scene,
         external_textures,
-        box_shadow_masks,
+        box_shadow_masks: Vec::new(),
     })
 }

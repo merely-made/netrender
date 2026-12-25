@@ -592,3 +592,9 @@ The [H5 source-splits plan](2026-11-03_source_splits_plan.md) records twelve lan
 ## Unsupported borders drawn solid on request, 2026-12-24
 
 `paint_list_render::draw_unsupported_borders_solid` turns the borders that the translators refuse into solid ones, in the list and by the same rule. The translators still refuse them. Cambium calls it for app windows (`cambium/design_docs/cambium_docs/implementation_strategy/2026-10-28_cambium_presentation_plan.md`, D5).
+
+## Shadows on every renderer, 2026-12-24
+
+`paint_list_render/src/shadows.rs` translates box shadows for all renderers alike (Cambium's conformance plan, D4). A blurred one is a `SceneOp::BoxShadow`, which the CPU and hybrid backends draw too now, so the portable path refuses neither rounded nor blurred shadows. One without a blur is drawn as shapes and follows the box's corners; before, it was a square under the whole box. Neither needs a mask from the host: `TranslatedDisplayList::box_shadow_masks` stays for the hosts that read it and is always empty.
+
+`paint_list_render/tests/shadows.rs` compares the pixels with CSS's definition. Sharp shadows match but for softened edges. Vello's blur is an approximation: over 50 shapes it is off by 3 % of the shadow's own opacity at most on average, and by up to 26 % at single pixels in corners and in boxes narrower than the blur. The three renderers differ from each other by up to 6 %.

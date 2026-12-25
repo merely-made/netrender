@@ -20,6 +20,7 @@ pub(super) trait SparseContext {
     fn fill_rect(&mut self, rect: &Rect);
     fn fill_path(&mut self, path: &BezPath);
     fn stroke_path(&mut self, path: &BezPath);
+    fn fill_shadow(&mut self, path: &BezPath, rect: &Rect, radius: f32, std_dev: f32, invert: bool);
     fn push_layer(&mut self, clip: Option<&BezPath>, blend: Option<BlendMode>, alpha: Option<f32>);
     fn pop_layer(&mut self);
 }
@@ -49,6 +50,9 @@ impl SparseContext for vello_cpu::RenderContext {
     }
     fn stroke_path(&mut self, path: &BezPath) {
         self.stroke_path(path);
+    }
+    fn fill_shadow(&mut self, path: &BezPath, rect: &Rect, radius: f32, std_dev: f32, invert: bool) {
+        self.fill_blurred_rounded_rect_in(path, rect, radius, std_dev, invert);
     }
     fn push_layer(&mut self, clip: Option<&BezPath>, blend: Option<BlendMode>, alpha: Option<f32>) {
         self.push_layer(clip, blend, alpha, None, None);
@@ -83,6 +87,9 @@ impl SparseContext for vello_hybrid::Scene {
     }
     fn stroke_path(&mut self, path: &BezPath) {
         self.stroke_path(path);
+    }
+    fn fill_shadow(&mut self, path: &BezPath, rect: &Rect, radius: f32, std_dev: f32, invert: bool) {
+        self.fill_blurred_rounded_rect_in(path, rect, radius, std_dev, invert);
     }
     fn push_layer(&mut self, clip: Option<&BezPath>, blend: Option<BlendMode>, alpha: Option<f32>) {
         self.push_layer(clip, blend, alpha, None, None);
@@ -288,9 +295,21 @@ pub(super) fn lower_indexed<'a, C: SparseContext>(
             }
             SceneOp::PushLayer(layer) => push_scene_layer(context, layer, scene),
             SceneOp::PopLayer => context.pop_layer(),
-            SceneOp::Fragment(_) | SceneOp::BoxShadow(_) => {
-                unreachable!("validated before lowering")
+            SceneOp::BoxShadow(shadow) => {
+                let [x0, y0, x1, y1] = shadow.blur_rect.map(f64::from);
+                context.set_transform(transform(&scene.transforms[shadow.transform_id as usize]));
+                context.set_paint_transform(Affine::IDENTITY);
+                context.set_fill_rule(Fill::NonZero);
+                context.set_paint(color(shadow.color).into());
+                context.fill_shadow(
+                    &path(&shadow.clip),
+                    &Rect::new(x0, y0, x1, y1),
+                    shadow.radius,
+                    shadow.std_dev,
+                    shadow.invert,
+                );
             }
+            SceneOp::Fragment(_) => unreachable!("validated before lowering"),
         }
     }
 

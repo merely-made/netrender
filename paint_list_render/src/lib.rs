@@ -15,6 +15,7 @@ mod composite;
 mod convert;
 mod emit;
 mod rounded;
+mod shadows;
 
 #[cfg(test)]
 mod tests;
@@ -23,6 +24,7 @@ use composite::{register_fonts, register_images};
 use convert::*;
 use emit::*;
 use rounded::rounded_fill;
+use shadows::emit_shadow;
 pub use composite::{composite_paint_layers, CompositeLayer};
 #[derive(Clone, Debug)]
 pub struct ExternalTextureDraw {

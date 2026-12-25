@@ -212,48 +212,6 @@ fn groove_border_reverses_shades_across_rounded_translucent_bands() {
 }
 
 #[test]
-fn shadow_geometry_cannot_silently_drop_radius_or_transformed_blur() {
-    let bounds = LayoutRect::new(LayoutPoint::new(0.0, 0.0), LayoutPoint::new(2.0, 2.0));
-    let base = ShadowItem {
-        placement: CommonPlacement::new(bounds),
-        box_bounds: bounds,
-        offset: LayoutVector2D::new(0.0, 0.0),
-        color: ColorF::new(0.0, 0.0, 0.0, 0.5),
-        blur_radius: 1.0,
-        spread_radius: 0.0,
-        border_radius: BorderRadius::default(),
-        clip_mode: BoxShadowClipMode::Outset,
-    };
-    let mut c = capture();
-    let mut shadow = base.clone();
-    shadow.border_radius.top_left = LayoutSize::new(1.0, 1.0);
-    c.envelope.commands.push(PaintCmd::DrawShadow(shadow));
-    assert!(matches!(
-        validate_capture(&c),
-        Err(BundleError::InvalidEnvelope { .. })
-    ));
-    for (xy, shear) in [(2.0, 0.0), (1.0, 0.2)] {
-        let mut c = capture();
-        let mut transform = LayoutTransform::identity();
-        transform.m11 = xy;
-        transform.m12 = shear;
-        c.envelope
-            .commands
-            .push(PaintCmd::PushTransform(TransformSpec {
-                origin: LayoutPoint::new(0.0, 0.0),
-                transform,
-                kind: TransformKind::Standard,
-            }));
-        c.envelope.commands.push(PaintCmd::DrawShadow(base.clone()));
-        c.envelope.commands.push(PaintCmd::PopTransform);
-        assert!(matches!(
-            validate_capture(&c),
-            Err(BundleError::InvalidEnvelope { .. })
-        ));
-    }
-}
-
-#[test]
 fn a_borrowed_source_plan_checks_aggregate_budget_before_digests() {
     let a = Scene::new(2, 2);
     let b = Scene::new(2, 2);

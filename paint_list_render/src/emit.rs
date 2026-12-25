@@ -8,11 +8,6 @@ use netrender::{
 use paint_list_api::{self as ple, ImageKey};
 use crate::convert::*;
 
-pub(crate) const BOX_SHADOW_MASK_KEY_BASE: u64 = 0xFFFF_0000_0000_0000;
-
-pub(crate) fn apply_transform_2d(m: &[f32; 16], x: f32, y: f32) -> (f32, f32) {
-    (m[0] * x + m[4] * y + m[12], m[1] * x + m[5] * y + m[13])
-}
 
 pub(crate) fn transform_at(scene: &Scene, tid: u32) -> Transform {
     scene
@@ -328,7 +323,7 @@ pub(crate) fn emit_nine_patch(
     }
 }
 
-fn normalized_radii(mut radii: [[f32; 2]; 4], width: f32, height: f32) -> [[f32; 2]; 4] {
+pub(crate) fn normalized_radii(mut radii: [[f32; 2]; 4], width: f32, height: f32) -> [[f32; 2]; 4] {
     let mut factor = 1.0f64;
     for (extent, sum) in [
         (width, f64::from(radii[0][0]) + f64::from(radii[1][0])),
@@ -347,7 +342,7 @@ fn normalized_radii(mut radii: [[f32; 2]; 4], width: f32, height: f32) -> [[f32;
     }
     radii
 }
-fn rounded_contour(
+pub(crate) fn rounded_contour(
     path: &mut netrender::ScenePath,
     b: [f32; 4],
     r: [[f32; 2]; 4],
@@ -864,71 +859,4 @@ pub(crate) fn emit_conic_gradient(scene: &mut Scene, item: &ple::ConicGradientIt
         clip_rect: NO_CLIP,
         clip_corner_radii: [0.0; 4],
     });
-}
-
-pub(crate) fn emit_analytic_shadow(scene: &mut Scene, shadow: &ple::ShadowItem, transform_id: u32) {
-    use netrender::scene::SceneBoxShadow;
-
-    let (x0, y0, x1, y1) = rect_corners(&shadow.box_bounds);
-    let bounds = [x0, y0, x1, y1];
-    let invert = shadow.clip_mode == ple::BoxShadowClipMode::Inset;
-    let spread = if invert { -shadow.spread_radius } else { shadow.spread_radius };
-    let dx = shadow.offset.x;
-    let dy = shadow.offset.y;
-    let blur_rect = [
-        x0 + dx - spread,
-        y0 + dy - spread,
-        x1 + dx + spread,
-        y1 + dy + spread,
-    ];
-    let std_dev = shadow.blur_radius * 0.5;
-    let color = color_to_array(&shadow.color);
-    if x0 >= x1 || y0 >= y1 || std_dev <= 0.0 || color[3] == 0.0
-        || !bounds.into_iter().chain(blur_rect).chain([std_dev]).all(f32::is_finite)
-    {
-        return;
-    }
-
-    let radii = &shadow.border_radius;
-    let axes = |size: ple::LayoutSize| [size.width, size.height];
-    let radii = normalized_radii(
-        [axes(radii.top_left), axes(radii.top_right), axes(radii.bottom_right), axes(radii.bottom_left)],
-        x1 - x0,
-        y1 - y0,
-    );
-    let [left, top, right, bottom] = blur_rect;
-    let mut clip = netrender::ScenePath::new();
-    if invert {
-        rounded_contour(&mut clip, bounds, radii, true);
-    } else {
-        let margin = std_dev * 3.0;
-        let halo = [x0.min(left - margin), y0.min(top - margin), x1.max(right + margin), y1.max(bottom + margin)];
-        rounded_contour(&mut clip, halo, [[0.0; 2]; 4], true);
-        rounded_contour(&mut clip, bounds, radii, false);
-    }
-    if left >= right || top >= bottom {
-        if invert {
-            scene.push_shape(netrender::SceneShape {
-                path: clip,
-                fill_color: Some(color),
-                stroke: None,
-                transform_id,
-                clip_rect: NO_CLIP,
-                clip_corner_radii: SHARP_CLIP,
-            });
-        }
-        return;
-    }
-
-    let radius = radii.into_iter().flatten().fold(f32::INFINITY, f32::min);
-    let radius = if radius > 0.0 { (radius + spread).max(0.0) } else { 0.0 };
-    scene.ops.push(netrender::SceneOp::BoxShadow(SceneBoxShadow {
-        clip,
-        blur_rect,
-        color,
-        radius: radius.min((right - left).min(bottom - top) * 0.5),
-        std_dev,
-        invert,
-        transform_id,
-    }));
 }

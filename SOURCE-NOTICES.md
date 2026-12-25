@@ -208,10 +208,12 @@ SPDX-License-Identifier: MPL-2.0
 - `paint_list_render/examples/classic_edge_probe/fixtures.rs`
 - `paint_list_render/examples/resource_bundle_parity.rs`
 - `paint_list_render/src/bundle.rs`
+- `paint_list_render/src/shadows.rs`
 - `paint_list_render/tests/classic_edge_probe.rs`
 - `paint_list_render/tests/livery_captured_borders.rs`
 - `paint_list_render/tests/resource_bundle.rs`
 - `paint_list_render/tests/resource_bundle/borders.rs`
+- `paint_list_render/tests/shadows.rs`
 
 ## Notice 3
 

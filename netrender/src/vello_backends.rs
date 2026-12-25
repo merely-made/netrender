@@ -277,9 +277,6 @@ fn validate_scene_operations(
                     "text resources require an owned CpuSession or HybridSession",
                 ));
             }
-            SceneOp::BoxShadow(_) if backend != VelloBackend::Classic => {
-                return Err(unsupported(backend, op_index, "BoxShadow", "analytic blur requires Classic"));
-            }
             SceneOp::Fragment(_) if backend != VelloBackend::Classic => {
                 return Err(unsupported(
                     backend,

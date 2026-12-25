@@ -254,7 +254,16 @@ fn validate_input(
                 depth -= 1;
                 true
             }
-            SceneOp::Fragment(_) | SceneOp::BoxShadow(_) => unreachable!(),
+            SceneOp::BoxShadow(v) => {
+                cost = cost.saturating_add(v.clip.ops.len());
+                path(&v.clip)
+                    && rect(v.blur_rect)
+                    && color(v.color)
+                    && finite(&[v.radius, v.std_dev])
+                    && v.radius >= 0.0
+                    && v.std_dev >= 0.0
+            }
+            SceneOp::Fragment(_) => unreachable!(),
         };
         if !valid {
             return Err(invalid(

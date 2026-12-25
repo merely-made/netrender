@@ -559,6 +559,7 @@ fn scene_work(scene: &Scene, limits: BundleLimits) -> Result<usize, BundleError>
                     work_add(&mut total, st.dash_pattern.len(), limits)?;
                 }
             }
+            SceneOp::BoxShadow(v) => work_add(&mut total, v.clip.ops.len(), limits)?,
             SceneOp::Stroke(v) => work_add(&mut total, v.dash_pattern.len(), limits)?,
             SceneOp::Gradient(v) => work_add(&mut total, v.stops.len(), limits)?,
             SceneOp::GlyphRun(v) => {
@@ -719,11 +720,6 @@ fn validate_scene(
                         reason: "missing scene pattern",
                     });
                 }
-            }
-            SceneOp::BoxShadow(_) => {
-                return Err(BundleError::InvalidScene {
-                    reason: "analytic shadows are not part of the portable bundle format",
-                });
             }
             SceneOp::Fragment(_) => {
                 return Err(BundleError::InvalidScene {
@@ -1046,24 +1042,8 @@ fn validate_capture_bytes(
                 }
             }
             PaintCmd::DrawShadow(item) => {
-                if !item.border_radius.is_zero() {
-                    return Err(bad("rounded shadow geometry is not lowered"));
-                }
                 if item.blur_radius < 0.0 {
                     return Err(bad("negative shadow blur"));
-                }
-                if item.blur_radius > 0.0 {
-                    let active = active_transforms
-                        .last()
-                        .copied()
-                        .unwrap_or(netrender::Transform::IDENTITY);
-                    if active.m[1] != 0.0
-                        || active.m[4] != 0.0
-                        || active.m[0].abs() != 1.0
-                        || active.m[5].abs() != 1.0
-                    {
-                        return Err(bad("blurred shadow transform geometry is not lowered"));
-                    }
                 }
             }
             PaintCmd::DrawExternalTexture(item) => {
