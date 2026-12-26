@@ -19,3 +19,6 @@ translation-note: the solid per-side outer border now lowers to a
   in ef5412d76; the captured commands themselves are unchanged.
 regenerate: cargo run -p genet-livery --example capture_paint_corpus --
   <this directory>
+format-note: FontResource gained `axes` on 2026-12-26. The file was decoded
+  with the old shape and encoded with the new one, with no axes. The
+  commands and the .ops golden are unchanged.

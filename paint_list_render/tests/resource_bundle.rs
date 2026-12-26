@@ -314,6 +314,20 @@ fn supported_none_values_do_not_mask_nonfinite_floats() {
     ));
 }
 #[test]
+fn a_font_axis_without_a_finite_value_is_refused() {
+    let mut c = capture();
+    c.envelope.fonts.push(FontResource {
+        key: FontInstanceKey::new(IdNamespace(1), 0),
+        data: std::sync::Arc::new(vec![1]),
+        index: 0,
+        axes: vec![(*b"wght", f32::NAN)],
+    });
+    assert!(matches!(
+        validate_capture(&c),
+        Err(BundleError::InvalidEnvelope { reason: "invalid font axis", .. })
+    ));
+}
+#[test]
 fn untranslated_masks_flags_blends_clip_out_and_key_range_refuse() {
     let bounds = LayoutRect::new(LayoutPoint::new(0.0, 0.0), LayoutPoint::new(2.0, 2.0));
     for kind in 0..4 {

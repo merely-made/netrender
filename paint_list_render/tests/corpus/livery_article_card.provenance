@@ -28,3 +28,6 @@ admission-note: complete translation now refuses command 8, the nonuniform
   dashed top border, instead of approximating it with a solid rectangle.
   The captured commands are unchanged. The separate solid-border pixel and
   retained tests continue to qualify the admitted command in isolation.
+format-note: FontResource gained `axes` on 2026-12-26. The file was decoded
+  with the old shape and encoded with the new one, with no axes. The
+  commands and the .ops golden are unchanged.

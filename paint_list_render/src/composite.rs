@@ -81,6 +81,7 @@ pub(crate) fn merge_layers<'a>(layers: &[CompositeLayer<'a>]) -> MergedLayers<'a
                 key: new_key,
                 data: fr.data.clone(),
                 index: fr.index,
+                axes: fr.axes.clone(),
             });
         }
         let mut image_remap: HashMap<ImageKey, ImageKey> = HashMap::new();
@@ -142,10 +143,10 @@ fn rekey(
     })
 }
 
-pub(crate) fn register_fonts(
+pub(crate) fn register_fonts<'a>(
     scene: &mut Scene,
-    fonts: &[FontResource],
-) -> HashMap<FontInstanceKey, FontId> {
+    fonts: &'a [FontResource],
+) -> HashMap<FontInstanceKey, (FontId, &'a [([u8; 4], f32)])> {
     static BLOB_CACHE: std::sync::Mutex<
         Option<HashMap<(usize, usize, u32), (FontBlob, Arc<Vec<u8>>)>>,
     > = std::sync::Mutex::new(None);
@@ -174,7 +175,7 @@ pub(crate) fn register_fonts(
             blob.clone()
         };
         let font_id = scene.push_font(blob);
-        map.insert(fr.key, font_id);
+        map.insert(fr.key, (font_id, fr.axes.as_slice()));
     }
     map
 }

@@ -146,7 +146,7 @@ pub(super) fn translate_stream<C: Borrow<PaintCmd>>(
             PaintCmd::DrawConicGradient(g) => emit_conic_gradient(&mut scene, g, tid),
             PaintCmd::DrawText(t) => {
                 if t.glyphs.is_empty() {
-                } else if let Some(&font_id) = font_map.get(&t.font_instance) {
+                } else if let Some(&(font_id, axes)) = font_map.get(&t.font_instance) {
                     let glyphs: Vec<NrGlyph> = t
                         .glyphs
                         .iter()
@@ -156,15 +156,16 @@ pub(super) fn translate_stream<C: Borrow<PaintCmd>>(
                             y: g.point.y,
                         })
                         .collect();
-                    scene.push_glyph_run_full(
+                    scene.ops.push(SceneOp::GlyphRun(SceneGlyphRun {
                         font_id,
-                        t.font_size,
+                        font_size: t.font_size,
                         glyphs,
-                        color_to_array(&t.color),
-                        tid,
-                        NO_CLIP,
-                        [0.0; 4],
-                    );
+                        color: color_to_array(&t.color),
+                        transform_id: tid,
+                        clip_rect: NO_CLIP,
+                        clip_corner_radii: SHARP_CLIP,
+                        font_axis_values: axes.to_vec(),
+                    }));
                 } else {
                     warn!(
                         "[paint translator] DrawText references unregistered font {:?}; skipping",

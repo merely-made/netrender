@@ -388,6 +388,8 @@ gains one match arm per item.
   via `skrifa::Axes::location` and threads through to vello's
   `DrawGlyphs::normalized_coords`. New `Scene::push_glyph_run_variable`
   helper. Tile-cache hash includes axis values.
+  Since 2026-12-26 paint lists reach it too: `FontResource::axes` names the
+  axis values of a font instance, and `DrawText` hands them to the run.
   Receipt at
   [`netrender/tests/pc4_variable_fonts.rs`](../netrender/tests/pc4_variable_fonts.rs)
   (7/7) — including a GPU smoke that renders Bahnschrift at three

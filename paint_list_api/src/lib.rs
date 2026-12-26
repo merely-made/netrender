@@ -35,6 +35,7 @@ pub struct FontResource {
     pub key: FontInstanceKey,
     pub data: std::sync::Arc<Vec<u8>>,
     pub index: u32,
+    pub axes: Vec<([u8; 4], f32)>,
 }
 
 #[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]

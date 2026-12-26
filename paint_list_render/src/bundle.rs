@@ -8,7 +8,7 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use skrifa::raw::TableProvider;
 
-pub const BUNDLE_VERSION: u32 = 1;
+pub const BUNDLE_VERSION: u32 = 2;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum ResourceAlpha {
@@ -853,6 +853,13 @@ fn validate_capture_bytes(
     let mut images = HashSet::new();
     for font in &env.fonts {
         add(&mut total, font.data.len(), limits)?;
+        add(&mut total, size_of_val(font.axes.as_slice()), limits)?;
+        if font.axes.iter().any(|(_, value)| !value.is_finite()) {
+            return Err(BundleError::InvalidEnvelope {
+                command: None,
+                reason: "invalid font axis",
+            });
+        }
         let face = skrifa::FontRef::from_index(&font.data, font.index).map_err(|_| {
             BundleError::InvalidEnvelope {
                 command: None,

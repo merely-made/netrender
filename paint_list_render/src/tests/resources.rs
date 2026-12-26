@@ -45,6 +45,7 @@ fn merge_namespaces_colliding_font_keys() {
             key: collide,
             data: std::sync::Arc::new(vec![face]),
             index: 0,
+            axes: vec![(*b"wght", f32::from(face))],
         }];
         let cmds = vec![PaintCmd::DrawText(TextRunItem {
             placement: placement_at(box2d(0.0, 0.0, 10.0, 10.0)),
@@ -82,6 +83,8 @@ fn merge_namespaces_colliding_font_keys() {
         "font bytes paired to the right new key"
     );
     assert_eq!(*fonts[1].data, vec![0xBB]);
+    assert_eq!(fonts[0].axes, [(*b"wght", 170.0)]);
+    assert_eq!(fonts[1].axes, [(*b"wght", 187.0)]);
     let text_keys: Vec<_> = commands
         .iter()
         .filter_map(|c| match c {
@@ -94,6 +97,40 @@ fn merge_namespaces_colliding_font_keys() {
         vec![fonts[0].key, fonts[1].key],
         "each layer's DrawText references its own remapped font",
     );
+}
+
+#[test]
+fn text_takes_the_axis_values_of_its_font_instance() {
+    use paint_list_api::{FontInstanceKey, FontResource, IdNamespace, TextOptions, TextRunItem};
+
+    let data = std::sync::Arc::new(vec![0xAA]);
+    let fonts = [vec![], vec![(*b"wght", 700.0), (*b"wdth", 75.0)]];
+    let fonts = fonts.into_iter().zip(0..).map(|(axes, key)| FontResource {
+        key: FontInstanceKey::new(IdNamespace(1), key),
+        data: data.clone(),
+        index: 0,
+        axes,
+    });
+    let fonts: Vec<_> = fonts.collect();
+    let text = |font: &FontResource| {
+        PaintCmd::DrawText(TextRunItem {
+            placement: placement_at(box2d(0.0, 0.0, 10.0, 10.0)),
+            font_instance: font.key,
+            font_size: 12.0,
+            color: ColorF::WHITE,
+            glyphs: vec![paint_list_api::GlyphInstance {
+                index: 1,
+                point: paint_list_api::LayoutPoint::new(1.0, 2.0),
+            }],
+            options: TextOptions::default(),
+        })
+    };
+    let commands: Vec<_> = fonts.iter().map(text).collect();
+    let translated =
+        translate_paint_cmd_stream(DeviceIntSize::new(20, 20), &commands, &fonts, &[]).unwrap();
+    let runs = translated.scene.iter_glyph_runs();
+    let axes: Vec<_> = runs.map(|run| run.font_axis_values.clone()).collect();
+    assert_eq!(axes, [fonts[0].axes.clone(), fonts[1].axes.clone()]);
 }
 
 #[test]

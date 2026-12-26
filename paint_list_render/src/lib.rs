@@ -5,7 +5,8 @@ use std::fmt;
 use log::warn;
 use netrender::{
     ExternalTexturePlacement, Glyph as NrGlyph, ImageKey as NrImageKey, NO_CLIP, SHARP_CLIP, Scene,
-    SceneImage, SceneOp, ScenePathStroke, ScenePattern, SceneShape, Transform, external_image_key,
+    SceneGlyphRun, SceneImage, SceneOp, ScenePathStroke, ScenePattern, SceneShape, Transform,
+    external_image_key,
 };
 use paint_list_api::{self as ple, FontResource, ImageKey, ImageResource, PaintCmd, PaintList};
 

@@ -75,6 +75,7 @@ fn content() -> PaintEnvelope {
             key: font_key,
             data: Arc::new(vec![1, 2, 3, 4]),
             index: 0,
+            axes: vec![(*b"wght", 700.0)],
         }],
         images: vec![ImageResource {
             key: image_key,
